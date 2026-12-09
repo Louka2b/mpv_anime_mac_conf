@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # mpv-macos-anime — Automated Build & Configuration Installer
-# VapourSynth R72 LTS + MVTools + libplacebo (Vulkan/Metal) + Anime4K + ModernZ
+# VapourSynth R72 LTS + MVTools + libplacebo (Vulkan/Metal) + Anime4K + Material-OSC
 # ==============================================================================
 
 set -euo pipefail
@@ -72,7 +72,7 @@ run_task() {
 }
 
 printf "\n==============================================================================\n"
-printf "  mpv macOS Anime Setup (VapourSynth R72 + MVTools + Anime4K + ModernZ)\n"
+printf "  mpv macOS Anime Setup (VapourSynth R72 + MVTools + Anime4K + Material-OSC)\n"
 printf "==============================================================================\n\n"
 
 # ------------------------------------------------------------------------------
@@ -280,190 +280,131 @@ run_task "MVTools scripts (fg_20/25/30) & Anime4K GLSL" install_shaders_and_vpy
 printf "\n"
 
 # ------------------------------------------------------------------------------
-# Step 5: ModernZ OSC & Thumbfast
+# Step 5: Material-OSC (Material You UI + Fonts + Motion) & Thumbfast
 # ------------------------------------------------------------------------------
-printf "[5/7] Installing ModernZ UI and Thumbfast thumbnail engine...\n"
+printf "[5/7] Installing Material-OSC UI, fonts, and Thumbfast thumbnail engine...\n"
 
 install_ui() {
-    curl -fsSL --retry 3 -o /tmp/ModernZ.zip "https://github.com/Samillion/ModernZ/archive/refs/heads/main.zip"
-    mkdir -p /tmp/modernz_extract
-    unzip -qo /tmp/ModernZ.zip -d /tmp/modernz_extract
-    find /tmp/modernz_extract -name "modernz.lua" -exec cp -f {} "$SCRIPT_DIR/" \;
-    find /tmp/modernz_extract -name "*.ttf" -exec cp -f {} "$FONT_DIR/" \;
+    curl -fsSL --retry 3 -o /tmp/material-osc.zip "https://github.com/Kaktusmann/material-osc/releases/download/0.2.1/material-osc.zip"
+    mkdir -p /tmp/mosc_extract
+    unzip -qo /tmp/material-osc.zip -d /tmp/mosc_extract
+    find /tmp/mosc_extract -name "material-osc.lua" -exec cp -f {} "$SCRIPT_DIR/" \;
+    find /tmp/mosc_extract \( -name "*.ttf" -o -name "*.otf" \) -exec cp -f {} "$FONT_DIR/" \;
     mkdir -p "$HOME/Library/Fonts"
-    cp -f "$FONT_DIR"/*.ttf "$HOME/Library/Fonts/" 2>/dev/null || true
-    rm -rf /tmp/ModernZ.zip /tmp/modernz_extract
+    cp -f "$FONT_DIR"/* "$HOME/Library/Fonts/" 2>/dev/null || true
+    rm -rf /tmp/material-osc.zip /tmp/mosc_extract
 
-    $PY_BIN - "$SCRIPT_DIR/modernz.lua" << 'PYEOF'
-import sys, re
+    $PY_BIN - "$SCRIPT_DIR/material-osc.lua" << 'PYEOF'
+import sys
+from pathlib import Path
 
-path = sys.argv[1]
-with open(path, "r", encoding="utf-8") as f:
-    code = f.read()
+p = Path(sys.argv[1])
+code = p.read_text(encoding="utf-8")
 
-hook_lua = r"""
-local _moon_icon = "m 0 0 m 24 24 m 15 3 b 9 3 4 8 4 14 b 4 19 8 22 14 22 b 18 22 21 20 22 17 b 17 18 12 15 12 9 b 12 6 13 4 15 3"
-local _last_patched_elements = nil
+old_ending = (
+    'node.fullscreen=IconButton({name="fullscreen-button",icon="open_in_full",horizontal_padding=6,'
+    'tooltip="Fullscreen",shortcut="fullscreen",on_click=function()mp.commandv("cycle","fullscreen")end})'
+    'node.ending=Pill({gap=0,children={node.subtitles_visibility,node.screenshot_visibility,node.pip_visibility,node.settings,node.fullscreen},modifier=Modifier()})'
+)
+new_ending = (
+    'node.framegen=IconButton({name="framegen-button",icon="bolt_boost",horizontal_padding=6,'
+    'tooltip="FrameGen & Anime4K",on_click=function()set_settings_dialog_open(false)set_chapter_dialog_open(false)mp.commandv("script-message","toggle-shader-menu")end})'
+    'node.night_audio=IconButton({name="night-audio-button",icon="record_voice_over",horizontal_padding=6,'
+    'tooltip="Night Audio Mode",on_click=function()mp.commandv("script-message","toggle-night-mode")end})'
+    'node.fullscreen=IconButton({name="fullscreen-button",icon="open_in_full",horizontal_padding=6,'
+    'tooltip="Fullscreen",shortcut="fullscreen",on_click=function()mp.commandv("cycle","fullscreen")end})'
+    'node.ending=Pill({gap=0,children={node.subtitles_visibility,node.framegen,node.night_audio,node.screenshot_visibility,node.pip_visibility,node.settings,node.fullscreen},modifier=Modifier()})'
+)
+if old_ending in code:
+    code = code.replace(old_ending, new_ending, 1)
 
-local function _custom_patch_elements()
-    if type(elements) ~= "table" or elements == _last_patched_elements then return end
-    _last_patched_elements = elements
-    for k, el in pairs(elements) do
-        if type(el) == "table" and type(el.eventresponder) == "table" then
-            local ename = tostring(el.name or k):lower()
-            if ename == "title" or ename == "windowtitle" then
-                el.eventresponder = {}
-                el.tooltipF = nil
-            elseif ename == "audio_track" or ename == "sub_track" or ename == "playlist" then
-                el.visible = true
-                el.enabled = true
-                el.off = false
-            elseif ename == "vol_ctrl" or ename == "volumebar" then
-                el.visible = true
-            elseif ename:find("speed") then
-                el.visible = true
-                el.eventresponder["mbtn_left_up"] = function()
-                    mp.commandv("script-message", "toggle-speed-slider")
-                end
-                el.eventresponder["mbtn_left_down"] = nil
-                el.eventresponder["mbtn_right_up"] = function()
-                    mp.set_property_number("speed", 1.0)
-                    mp.osd_message("Speed: 1.00×", 1.2)
-                end
-            elseif ename == "info" or ename == "tog_info" then
-                el.visible = true
-                el.content = function()
-                    local vf = mp.get_property("vf", "")
-                    local shd = mp.get_property("glsl-shaders", "")
-                    if vf and vf:find("vapoursynth") then
-                        return "{\\fnHelvetica Neue\\b1\\fs16\\bord0\\shad0\\1c&H3282FF&}FG{\\r}"
-                    elseif shd and shd ~= "" then
-                        return "{\\fnHelvetica Neue\\b1\\fs16\\bord0\\shad0\\1c&H3282FF&}4K{\\r}"
-                    end
-                    return "{\\fnHelvetica Neue\\b1\\fs16\\bord0\\shad0}4K"
-                end
-                el.tooltipF = function()
-                    local vf = mp.get_property("vf", "")
-                    local shd = mp.get_property("glsl-shaders", "")
-                    if vf and vf:find("vapoursynth") then
-                        return "FrameGen + Anime4K: ON  ·  Right-Click: Disable"
-                    elseif shd and shd ~= "" then
-                        return "Anime4K: ON  ·  Right-Click: Toggle FrameGen"
-                    end
-                    return "FrameGen & Anime4K  ·  Right-Click: Quick Toggle"
-                end
-                el.eventresponder["mbtn_left_up"] = function()
-                    mp.commandv("script-message", "toggle-shader-menu")
-                end
-                el.eventresponder["mbtn_right_up"] = function()
-                    mp.commandv("script-message", "quick-toggle-fg")
-                end
-            elseif ename:find("screenshot") or ename == "sh_btn" then
-                el.visible = true
-                el.content = function()
-                    local af = mp.get_property("af", "")
-                    if af and af:find("dynaudnorm") then
-                        return "{\\p1\\bord0\\shad0\\1c&H99D334&}" .. _moon_icon .. "{\\p0}"
-                    end
-                    return "{\\p1\\bord0\\shad0}" .. _moon_icon .. "{\\p0}"
-                end
-                el.tooltipF = function()
-                    local af = mp.get_property("af", "")
-                    if af and af:find("dynaudnorm") then
-                        return "Night Audio Mode: ON  ·  Right-Click: Screenshot"
-                    end
-                    return "Night Audio Mode: OFF  ·  Right-Click: Screenshot"
-                end
-                el.eventresponder["mbtn_left_up"] = function()
-                    mp.commandv("script-message", "toggle-night-mode")
-                end
-                el.eventresponder["mbtn_right_up"] = function()
-                    mp.commandv("osd-msg", "screenshot", "video")
-                end
-                el.eventresponder["mbtn_left_down"] = nil
-            end
-        end
-    end
-end
-"""
+old_ctrl_upd = 'function node:update(snapshot,static_changed)self.sponsorblock:update()'
+new_ctrl_upd = (
+    'function node:update(snapshot,static_changed)'
+    'local _vf=mp.get_property("vf","")or"" '
+    'local _sh=mp.get_property("glsl-shaders","")or"" '
+    'local _af=mp.get_property("af","")or"" '
+    'local _fg_on=_vf:find("vapoursynth")~=nil '
+    'local _sh_on=_sh~="" '
+    'local _na_on=_af:find("dynaudnorm")~=nil '
+    'self.framegen.icon_color=(_fg_on or _sh_on)and(config.opts.accent_color or"#1e00ff")or"#FFFFFF" '
+    'self.framegen:update({tooltip=_fg_on and"FrameGen + Anime4K: ON"or(_sh_on and"Anime4K: ON"or"FrameGen & Anime4K")}) '
+    'self.night_audio.icon_color=_na_on and(config.opts.accent_color or"#1e00ff")or"#FFFFFF" '
+    'self.night_audio:update({tooltip=_na_on and"Night Audio: ON"or"Night Audio Mode"}) '
+    'self.sponsorblock:update()'
+)
+if old_ctrl_upd in code:
+    code = code.replace(old_ctrl_upd, new_ctrl_upd, 1)
 
-m = re.search(r'^(local\s+)?function\s+render_elements\s*\([^\)]*\)', code, re.M)
-if m:
-    idx = m.start()
-    end_line = code.find("\n", idx) + 1
-    code = code[:idx] + hook_lua + "\n" + code[idx:end_line] + "    _custom_patch_elements()\n" + code[end_line:]
-else:
-    code = code + "\n" + hook_lua + "\nmp.add_periodic_timer(0.25, _custom_patch_elements)\n"
+old_popup_pos = 'local x=clamp(desired_x,bounds.x+margin,bounds.x2-margin-popup_size.w)local y=clamp(desired_y,bounds.y+margin,bounds.y2-margin-popup_size.h)'
+new_popup_pos = 'local x=clamp(desired_x,bounds.x+margin,bounds.x2-margin-popup_size.w)local y=clamp(desired_y,bounds.y+margin,bounds.y2-margin-popup_size.h)+dp(14)*(1-clamp(opacity,0,1))'
+if old_popup_pos in code:
+    code = code.replace(old_popup_pos, new_popup_pos, 1)
 
-mouse_hook_lua = r"""
-local _global_last_mx, _global_last_my = nil, nil
-mp.observe_property("mouse-pos", "native", function(_, pos)
-    if type(pos) ~= "table" or not pos.hover then return end
-    if _global_last_mx ~= nil and (pos.x ~= _global_last_mx or pos.y ~= _global_last_my) then
-        state.mouse_in_window = true
-        if state.enabled and not state.idle_active then
-            show_osc()
-            if window_controls_enabled() then show_wc() end
-            refresh_input_area()
-        end
-    end
-    _global_last_mx, _global_last_my = pos.x, pos.y
-end)
-"""
-code = code + "\n" + mouse_hook_lua
+old_set_open = 'set_settings_dialog_open(not settings_state.open)'
+new_set_open = 'mp.commandv("script-message","close-other-menus","material-osc")set_settings_dialog_open(not settings_state.open)'
+if old_set_open in code:
+    code = code.replace(old_set_open, new_set_open, 1)
 
-with open(path, "w", encoding="utf-8") as f:
-    f.write(code)
+old_ch_open = 'set_chapter_dialog_open(open)'
+new_ch_open = 'if open then mp.commandv("script-message","close-other-menus","material-osc")end set_chapter_dialog_open(open)'
+if old_ch_open in code:
+    code = code.replace(old_ch_open, new_ch_open, 1)
+
+code = code.replace('runtime.controller.opacity:set_target(target,mp.get_time(),0.18)', 'runtime.controller.opacity:set_target(target,mp.get_time(),0.22)', 1)
+if code.rstrip().endswith('updater:start()'):
+    code = code.rstrip()[:-len('updater:start()')] + '-- updater disabled to preserve custom FrameGen toolbar integration\n'
+
+p.write_text(code, encoding="utf-8")
 PYEOF
 
-    cat << 'EOF' > "$OPTS_DIR/modernz.conf"
-window_controls=no
-show_window_title=yes
-windowcontrols_independent=no
-truncate_title=yes
-deadzonesize=0
-deadzone_hide=timeout
-minmousemove=0
-hidetimeout=1800
-fadeduration=160
-fade_blur_strength=35
-window_fade_blur_strength=35
+    cat << 'EOF' > "$OPTS_DIR/material-osc.conf"
+# material-osc configuration
+# Changes are applied to running mpv instances.
 
-hover_effect=color,box
-button_hover_size=108
-hover_effect_color=#FF8232
-seekbarfg_color=#FF8232
-
-title_mbtn_left_command=ignore
-title_mbtn_right_command=ignore
-title_mbtn_mid_command=ignore
-
-chapter_title_mbtn_left_command=script-message toggle-chapter-menu
-chapter_prev_mbtn_right_command=script-message toggle-chapter-menu
-chapter_next_mbtn_right_command=script-message toggle-chapter-menu
-playlist_mbtn_left_command=script-message toggle-playlist-menu
-playlist_mbtn_right_command=script-message toggle-playlist-menu
-audio_track_mbtn_left_command=script-message toggle-audio-menu
-sub_track_mbtn_left_command=script-message toggle-sub-menu
-info_mbtn_left_command=script-message toggle-shader-menu
-speed_mbtn_left_command=script-message toggle-speed-slider
-speed_mbtn_right_command=no-osd set speed 1.0
-screenshot_mbtn_left_command=script-message toggle-night-mode
-fullscreen_mbtn_left_command=cycle fullscreen
-fullscreen_mbtn_right_command=script-message toggle-max-window
-
-chapter_skip_buttons=yes
-track_nextprev_buttons=yes
-jump_buttons=yes
-subtitles_button=yes
-audio_tracks_button=yes
-speed_button=yes
+dpi_scale=2.5
+accent_color="#1e00ff"
+context_menu=yes
+context_menu_right_click=no
+tooltip=yes
+show_mini_seekbar=no
+pause_indicator=yes
+volume_slider_orientation=vertical
+show_empty_screen=yes
 screenshot_button=yes
-info_button=yes
-fullscreen_button=yes
-loop_button=no
-ontop_button=yes
-volume_control=yes
+pip_button=yes
+window_controls=auto
+mouse_timeout=2
+show_on_mouse_move=yes
+single_click_pause_enabled=no
+single_click_seek_enabled=no
+seeking_zone_percentage=15
+seek_step_seconds=5
+live_edge_offset_seconds=2
+temporary_speed=2
+show_remaining_time=no
+adjust_time_with_speed=yes
+adjust_subtitle_position=yes
+max_volume_percentage=150
+skip_intro_outro_chapters=no
+skip_intro_detection_texts=intro,introduction,opening,op,opening theme
+skip_outro_detection_texts=outro,ending,end credits,credits,closing,ed
+force_hwdec=no
+force_display_resample=no
+force_force_window=auto
+force_geometry=auto
+directory_playlist=yes
+directory_playlist_sort=name
+history_enabled=yes
+history_max_entries=50
+youtube_quality=auto
+sponsorblock_should_use=yes
+# SponsorBlock categories: sponsor,selfpromo,exclusive_access,interaction,intro,outro,preview,hook,music_offtopic,poi_highlight,filler
+sponsorblock_auto_skip_categories=sponsor
+sponsorblock_ignore_categories=interaction,preview,hook,exclusive_access
+sponsorblock_multicolored_segments=yes
+sponsorblock_show_submit=yes
+sponsorblock_show_voting=yes
 EOF
 
     curl -fsSL --retry 3 -o /tmp/thumbfast.zip "https://github.com/po5/thumbfast/archive/refs/heads/master.zip"
@@ -481,7 +422,7 @@ max_height=180
 max_width=320
 EOF
 }
-run_task "ModernZ UI, custom buttons & Thumbfast" install_ui
+run_task "Material-OSC UI, custom buttons & Thumbfast" install_ui
 printf "\n"
 
 # ------------------------------------------------------------------------------
@@ -492,11 +433,16 @@ printf "[6/7] Generating Lua controllers and mpv configuration...\n"
 install_configs() {
     cat << 'EOF' > "$SCRIPT_DIR/framegen_menu.lua"
 local mp = require 'mp'
+local utils = require 'mp.utils'
 local assdraw = require 'mp.assdraw'
 
 -- =============================================================================
--- MVTools FrameGen + Anime4K Controller & Popover Menu Engine
+-- Material You FrameGen & Anime4K Controller + 60 FPS Spring Motion Popover
 -- =============================================================================
+
+local TEXT_FONT = "Google Sans Flex"
+local ICON_FONT = "Material Symbols Rounded"
+local SURFACE_HEX = "#050708"
 
 local fg_mult = 2.0
 local current_profile = "off"
@@ -506,21 +452,361 @@ local pip_active = false
 local max_win_active = false
 local night_mode = false
 
-local ov = mp.create_osd_overlay("ass-events")
-local menu_open = false
-local menu_kind = nil -- "shader" | "sub" | "audio" | "chapter" | "playlist"
-local menu_title = ""
-local menu_anchor = "right"
-local menu_rows = {}
-local selected_row = 1
-local scroll_top = 1
-local close_hovered = false
-local idle_timer = nil
-local last_interact = 0
-local last_outside_close = 0
-local last_closed_kind = nil
+-- -----------------------------------------------------------------------------
+-- macOS Foreground Activation on Open ("premier plan")
+-- -----------------------------------------------------------------------------
+local mpv_pid = utils.getpid and utils.getpid() or nil
+local fronted_once = false
 
--- Anime4K Medium (Restore M + Upscale M) calibré pour MacBook Air M5 en FrameGen
+local function bring_mpv_to_front()
+    if not mpv_pid then return end
+    local script = string.format(
+        'tell application "System Events" to set frontmost of first process whose unix id is %d to true',
+        mpv_pid
+    )
+    mp.command_native_async({
+        name = "subprocess",
+        playback_only = false,
+        capture_stdout = true,
+        capture_stderr = true,
+        args = { "osascript", "-e", script }
+    }, function() end)
+end
+
+mp.add_timeout(0.08, bring_mpv_to_front)
+mp.register_event("file-loaded", function()
+    if not fronted_once then
+        fronted_once = true
+        bring_mpv_to_front()
+    end
+end)
+
+-- -----------------------------------------------------------------------------
+-- Live Sync with material-osc.conf (accent_color & dpi_scale)
+-- -----------------------------------------------------------------------------
+local theme = {
+    accent = "#1e00ff",
+    dpi_cfg = "2.5",
+}
+
+local function reload_material_theme()
+    local p = mp.find_config_file("script-opts/material-osc.conf")
+        or mp.command_native({"expand-path", "~~/script-opts/material-osc.conf"})
+    if not p then return end
+    local f = io.open(p, "r")
+    if not f then return end
+    for line in f:lines() do
+        local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+        if k and v then
+            v = v:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+            if k == "accent_color" and v:match("^#%x%x%x%x%x%x$") then
+                theme.accent = v
+            elseif k == "dpi_scale" then
+                theme.dpi_cfg = v
+            end
+        end
+    end
+    f:close()
+end
+reload_material_theme()
+
+-- -----------------------------------------------------------------------------
+-- Spring & Smooth-Step Tween Physics Engine (matching material-osc)
+-- -----------------------------------------------------------------------------
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function smooth_step(t)
+    t = clamp(t, 0, 1)
+    return t * t * (3 - 2 * t)
+end
+
+local function new_spring(initial, stiffness, damping)
+    local s = {
+        value = initial or 0,
+        target = initial or 0,
+        vel = 0,
+        stiffness = stiffness or 520,
+        damping = damping or 35,
+        last_t = mp.get_time(),
+    }
+    function s:set(target)
+        if math.abs(self.target - target) > 0.0001 and not self:running() then
+            self.last_t = mp.get_time()
+        end
+        self.target = target
+    end
+    function s:snap(target)
+        self.value = target
+        self.target = target
+        self.vel = 0
+        self.last_t = mp.get_time()
+    end
+    function s:update(now)
+        local dt = clamp(now - self.last_t, 0, 1 / 30)
+        self.last_t = now
+        local steps = math.max(1, math.ceil(dt * 240))
+        local h = dt / steps
+        for _ = 1, steps do
+            local acc = self.stiffness * (self.target - self.value) - self.damping * self.vel
+            self.vel = self.vel + acc * h
+            self.value = self.value + self.vel * h
+        end
+        if math.abs(self.target - self.value) < 0.0015 and math.abs(self.vel) < 0.015 then
+            self.value = self.target
+            self.vel = 0
+        end
+        return self.value
+    end
+    function s:running()
+        return math.abs(self.target - self.value) >= 0.0015 or math.abs(self.vel) >= 0.015
+    end
+    return s
+end
+
+local function new_tween(initial, duration)
+    local tw = {
+        value = initial or 0,
+        from = initial or 0,
+        target = initial or 0,
+        start_t = mp.get_time(),
+        dur = duration or 0.18,
+        active = false,
+    }
+    function tw:set(target, dur)
+        local now = mp.get_time()
+        if self.active and math.abs(self.target - target) < 0.0001 then return end
+        if not self.active and math.abs(self.value - target) < 0.0001 then
+            self.target = target
+            return
+        end
+        self.from = self.value
+        self.target = target
+        self.start_t = now
+        self.dur = dur or self.dur
+        self.active = true
+    end
+    function tw:snap(target)
+        self.value, self.from, self.target = target, target, target
+        self.active = false
+    end
+    function tw:update(now)
+        if not self.active then return self.value end
+        local p = clamp((now - self.start_t) / math.max(0.001, self.dur), 0, 1)
+        self.value = self.from + (self.target - self.from) * smooth_step(p)
+        if p >= 1 then
+            self.value = self.target
+            self.active = false
+        end
+        return self.value
+    end
+    function tw:running()
+        return self.active
+    end
+    return tw
+end
+
+-- -----------------------------------------------------------------------------
+-- ASS Material Drawing Helpers (Bezier smooth corners like material-osc)
+-- -----------------------------------------------------------------------------
+local color_cache = {}
+local function ass_color(hex)
+    local c = color_cache[hex]
+    if c then return c end
+    local r, g, b = tostring(hex or ""):match("#?(%x%x)(%x%x)(%x%x)")
+    if not r then return "FFFFFF" end
+    c = b .. g .. r
+    color_cache[hex] = c
+    return c
+end
+
+local function ass_alpha(opacity)
+    return string.format("%02X", math.floor(255 - 255 * clamp(opacity, 0, 1) + 0.5))
+end
+
+local function esc_ass(str)
+    if not str then return "" end
+    local s = tostring(str):gsub("\r", ""):gsub("\n", " ")
+    s = s:gsub("\\", "\\\226\129\160"):gsub("{", "\\{"):gsub("}", "\\}")
+    return s
+end
+
+local function truncate_utf8(s, max_chars)
+    if not s then return "" end
+    local count, pos, len = 0, 1, #s
+    while pos <= len do
+        count = count + 1
+        if count > max_chars then
+            return s:sub(1, pos - 1) .. "…"
+        end
+        local b = s:byte(pos)
+        pos = pos + ((b >= 0xF0 and 4) or (b >= 0xE0 and 3) or (b >= 0xC0 and 2) or 1)
+    end
+    return s
+end
+
+local function format_timestamp(sec)
+    if not sec or sec < 0 then return "0:00" end
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = math.floor(sec % 60)
+    return (h > 0) and string.format("%d:%02d:%02d", h, m, s) or string.format("%d:%02d", m, s)
+end
+
+local function draw_smooth_box(ass, x1, y1, x2, y2, radius, hex_col, opacity, clip)
+    if x2 <= x1 or y2 <= y1 or opacity <= 0.002 then return end
+    local w, h = x2 - x1, y2 - y1
+    local r = clamp(radius or 0, 0, math.min(w / 2, h / 2))
+    local k = 0.5522847498
+    ass:new_event()
+    ass:append(string.format("{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&H%s&\\1a&H%s&}", x1, y1, ass_color(hex_col), ass_alpha(opacity)))
+    if clip then
+        ass:append(string.format("{\\clip(%d,%d,%d,%d)}", math.floor(clip.x1), math.floor(clip.y1), math.ceil(clip.x2), math.ceil(clip.y2)))
+    end
+    ass:draw_start()
+    if r <= 0.5 then
+        ass:rect_cw(0, 0, w, h)
+    else
+        ass:move_to(r, 0)
+        ass:line_to(w - r, 0)
+        ass:bezier_curve(w - r + r * k, 0, w, r - r * k, w, r)
+        ass:line_to(w, h - r)
+        ass:bezier_curve(w, h - r + r * k, w - r + r * k, h, w - r, h)
+        ass:line_to(r, h)
+        ass:bezier_curve(r - r * k, h, 0, h - r + r * k, 0, h - r)
+        ass:line_to(0, r)
+        ass:bezier_curve(0, r - r * k, r - r * k, 0, r, 0)
+    end
+    ass:draw_stop()
+end
+
+local function draw_mat_text(ass, x, y, text, px_size, hex_col, opacity, align, bold, clip)
+    if opacity <= 0.002 then return end
+    ass:new_event()
+    ass:append(string.format(
+        "{\\an%d\\pos(%.1f,%.1f)\\bord0\\shad0\\fn%s\\fs%d%s\\1c&H%s&\\1a&H%s&\\q2}",
+        align or 5, x, y, TEXT_FONT, math.max(1, math.floor(px_size + 0.5)),
+        bold and "\\b600" or "", ass_color(hex_col or "#FFFFFF"), ass_alpha(opacity)
+    ))
+    if clip then
+        ass:append(string.format("{\\clip(%d,%d,%d,%d)}", math.floor(clip.x1), math.floor(clip.y1), math.ceil(clip.x2), math.ceil(clip.y2)))
+    end
+    ass:append(esc_ass(text))
+end
+
+local function draw_mat_icon(ass, x, y, ligature, px_size, hex_col, opacity, clip)
+    if opacity <= 0.002 then return end
+    ass:new_event()
+    ass:append(string.format(
+        "{\\an5\\pos(%.1f,%.1f)\\bord0\\shad0\\fn%s\\fs%d\\1c&H%s&\\1a&H%s&}",
+        x, y, ICON_FONT, math.max(1, math.floor(px_size + 0.5)),
+        ass_color(hex_col or "#FFFFFF"), ass_alpha(opacity)
+    ))
+    if clip then
+        ass:append(string.format("{\\clip(%d,%d,%d,%d)}", math.floor(clip.x1), math.floor(clip.y1), math.ceil(clip.x2), math.ceil(clip.y2)))
+    end
+    ass:append(ligature)
+end
+
+-- -----------------------------------------------------------------------------
+-- Animated Material Floating Toast Pill (for profile / audio / PiP feedback)
+-- -----------------------------------------------------------------------------
+local toast_ov = mp.create_osd_overlay("ass-events")
+local toast = {
+    text = "",
+    icon = "bolt_boost",
+    visible = false,
+    opacity = new_tween(0, 0.16),
+    slide = new_spring(0, 480, 32),
+    hide_timer = nil,
+    anim_timer = nil,
+}
+
+local function get_ui_scale(real_w, real_h)
+    local raw = (theme.dpi_cfg ~= "auto" and tonumber(theme.dpi_cfg))
+        or (mp.get_property_number("display-hidpi-scale", 2.0) or 2.0)
+    raw = clamp(raw, 0.75, 4.0)
+    -- Responsive safety cap so popups never clip even in small windows
+    local max_s = math.max(0.85, math.min(real_h / 610, real_w / 520))
+    return math.min(raw, max_s)
+end
+
+local render_toast
+local function tick_toast()
+    local now = mp.get_time()
+    toast.opacity:update(now)
+    toast.slide:update(now)
+    render_toast()
+    if not toast.opacity:running() and not toast.slide:running() then
+        if toast.anim_timer then
+            toast.anim_timer:stop()
+        end
+        if toast.opacity.value <= 0.002 then
+            toast.visible = false
+            toast_ov:remove()
+        end
+    end
+end
+
+render_toast = function()
+    local op = toast.opacity.value
+    if op <= 0.002 then
+        toast_ov:remove()
+        return
+    end
+    local rw, rh = mp.get_osd_size()
+    if not rw or rw <= 0 then rw, rh = 1920, 1080 end
+    local s = get_ui_scale(rw, rh)
+    local function dp(v) return v * s end
+
+    local ass = assdraw.ass_new()
+    local pill_h = dp(42)
+    local char_w = dp(8.8)
+    local pill_w = clamp(dp(64) + (#toast.text * char_w), dp(190), math.min(rw - dp(32), dp(540)))
+    local x1 = (rw - pill_w) / 2
+    local y1 = dp(22) - dp(18) * (1 - toast.slide.value)
+
+    draw_smooth_box(ass, x1, y1, x1 + pill_w, y1 + pill_h, pill_h / 2, SURFACE_HEX, 0.92 * op)
+    draw_smooth_box(ass, x1 + dp(6), y1 + dp(6), x1 + dp(36), y1 + pill_h - dp(6), dp(15), theme.accent, 0.35 * op)
+    draw_mat_icon(ass, x1 + dp(21), y1 + pill_h / 2, toast.icon, dp(19), "#FFFFFF", op)
+    draw_mat_text(ass, x1 + dp(46), y1 + pill_h / 2, toast.text, dp(15.5), "#FFFFFF", op, 4, true)
+
+    toast_ov.res_x = rw
+    toast_ov.res_y = rh
+    toast_ov.data = ass.text
+    toast_ov:update()
+end
+
+local function show_material_toast(text, icon, dur)
+    reload_material_theme()
+    toast.text = text
+    toast.icon = icon or "bolt_boost"
+    toast.visible = true
+    if toast.opacity.value <= 0.01 then
+        toast.slide:snap(0)
+    end
+    toast.opacity:set(1, 0.16)
+    toast.slide:set(1)
+    if not toast.anim_timer then
+        toast.anim_timer = mp.add_periodic_timer(1 / 60, tick_toast)
+    else
+        toast.anim_timer:resume()
+    end
+    if toast.hide_timer then toast.hide_timer:kill() end
+    toast.hide_timer = mp.add_timeout(dur or 1.85, function()
+        toast.opacity:set(0, 0.18)
+        toast.slide:set(0)
+        if toast.anim_timer then toast.anim_timer:resume() end
+    end)
+    tick_toast()
+end
+
+-- -----------------------------------------------------------------------------
+-- Video & Audio Pipeline Switching (Preserving User's Current Config)
+-- -----------------------------------------------------------------------------
 local SHADER_FG   = "~~/shaders/Anime4K_Clamp_Highlights.glsl:~~/shaders/Anime4K_Restore_CNN_M.glsl:~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl:~~/shaders/Anime4K_AutoDownscalePre_x2.glsl"
 local SHADER_HIGH = "~~/shaders/Anime4K_Clamp_Highlights.glsl:~~/shaders/Anime4K_Restore_CNN_M.glsl:~~/shaders/Anime4K_Upscale_CNN_x2_L.glsl:~~/shaders/Anime4K_AutoDownscalePre_x2.glsl"
 local SHADER_MID  = "~~/shaders/Anime4K_Clamp_Highlights.glsl:~~/shaders/Anime4K_Restore_CNN_M.glsl:~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl:~~/shaders/Anime4K_AutoDownscalePre_x2.glsl"
@@ -537,45 +823,6 @@ local PROFILE_LABELS = {
     ["den"]    = "Anime4K Denoise (FrameGen OFF)",
     ["off"]    = "Native (FrameGen & Shaders OFF)",
 }
-
-local function esc_ass(str)
-    if not str then return "" end
-    local s = tostring(str):gsub("\r", ""):gsub("\n", " ")
-    s = s:gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}")
-    return s
-end
-
-local function truncate_utf8(s, max_chars)
-    if not s then return "" end
-    local count = 0
-    local pos = 1
-    local len = #s
-    while pos <= len do
-        count = count + 1
-        if count > max_chars then
-            return s:sub(1, pos - 1) .. "…"
-        end
-        local b = s:byte(pos)
-        local step = (b >= 0xF0 and 4) or (b >= 0xE0 and 3) or (b >= 0xC0 and 2) or 1
-        pos = pos + step
-    end
-    return s
-end
-
-local function format_timestamp(sec)
-    if not sec or sec < 0 then return "0:00" end
-    local h = math.floor(sec / 3600)
-    local m = math.floor((sec % 3600) / 60)
-    local s = math.floor(sec % 60)
-    if h > 0 then
-        return string.format("%d:%02d:%02d", h, m, s)
-    end
-    return string.format("%d:%02d", m, s)
-end
-
--- -----------------------------------------------------------------------------
--- Video & Audio Pipeline Switching
--- -----------------------------------------------------------------------------
 
 local function sync_active_state()
     local s = mp.get_property("glsl-shaders", "") or ""
@@ -604,6 +851,8 @@ local function sync_active_state()
     end
 end
 
+local request_menu_refresh
+
 local function apply_fg(mult)
     fg_mult = mult
     local suffix = "20"
@@ -628,14 +877,13 @@ local function apply_fg(mult)
     mp.set_property("vf", string.format("vapoursynth=file=%s:buffered-frames=8:concurrent-frames=4", vpy_path))
     mp.commandv("no-osd", "change-list", "glsl-shaders", "set", SHADER_FG)
 
-    -- Resync automatique audio/vidéo
     mp.add_timeout(0.05, function()
         mp.commandv("seek", "0", "relative+exact")
     end)
 
     local src_fps = mp.get_property_number("container-fps", 23.976) or 23.976
-    local target = src_fps * mult
-    mp.osd_message(string.format("MVTools FrameGen ×%.1f + Anime4K M (%.2f FPS)", mult, target), 2.0)
+    show_material_toast(string.format("FrameGen ×%.1f + Anime4K M (%.0f FPS)", mult, src_fps * mult), "bolt_boost", 2.0)
+    if request_menu_refresh then request_menu_refresh() end
 end
 
 local function apply_shader_only(id, shaders, label)
@@ -660,22 +908,21 @@ local function apply_shader_only(id, shaders, label)
         end)
     end
 
-    mp.osd_message(label, 1.8)
+    show_material_toast(label, id == "off" and "close" or "tune", 1.8)
+    if request_menu_refresh then request_menu_refresh() end
 end
-
-local render_menu
 
 local function toggle_night_mode()
     sync_active_state()
     night_mode = not night_mode
     if night_mode then
         mp.set_property("af", "lavfi=[dynaudnorm=f=150:g=13:p=0.90:m=5]")
-        mp.osd_message("Night Audio Mode: ON (Dynamic Normalization)", 1.8)
+        show_material_toast("Night Audio Mode: ON", "record_voice_over", 1.8)
     else
         mp.set_property("af", "")
-        mp.osd_message("Night Audio Mode: OFF", 1.8)
+        show_material_toast("Night Audio Mode: OFF", "record_voice_over", 1.6)
     end
-    if menu_open then render_menu(true) end
+    if request_menu_refresh then request_menu_refresh() end
 end
 
 mp.register_script_message("toggle-night-mode", toggle_night_mode)
@@ -687,50 +934,45 @@ mp.register_script_message("quick-toggle-fg", function()
     else
         apply_fg(2.5)
     end
-    if menu_open then render_menu(true) end
 end)
 
 local profile_actions = {
     ["fg_2"]   = function() apply_fg(2.0) end,
     ["fg_2.5"] = function() apply_fg(2.5) end,
     ["fg_3"]   = function() apply_fg(3.0) end,
-    ["high"]   = function() apply_shader_only("high", SHADER_HIGH, "Anime4K: High (CNN_L)") end,
-    ["mid"]    = function() apply_shader_only("mid",  SHADER_MID,  "Anime4K: Balanced (CNN_M)") end,
-    ["low"]    = function() apply_shader_only("low",  SHADER_LOW,  "Anime4K: Fast (CNN_S)") end,
+    ["high"]   = function() apply_shader_only("high", SHADER_HIGH, "Anime4K: High (CNN Large)") end,
+    ["mid"]    = function() apply_shader_only("mid",  SHADER_MID,  "Anime4K: Balanced (CNN Medium)") end,
+    ["low"]    = function() apply_shader_only("low",  SHADER_LOW,  "Anime4K: Fast (CNN Small)") end,
     ["den"]    = function() apply_shader_only("den",  SHADER_DEN,  "Anime4K: Denoise & Restore") end,
     ["off"]    = function() apply_shader_only("off",  "",          "Shaders & FrameGen: OFF") end,
 }
 
 mp.register_script_message("set-profile", function(prof)
     local fn = profile_actions[prof]
-    if fn then
-        fn()
-        if menu_open then render_menu(true) end
-    end
+    if fn then fn() end
 end)
 
 -- -----------------------------------------------------------------------------
--- Menu Data Builders (FrameGen/Shaders, Subtitles, Audio, Chapters, Playlist)
+-- Menu Data Builders
 -- -----------------------------------------------------------------------------
-
 local function build_shader_rows()
     sync_active_state()
-    return "FrameGen & Anime4K", "right", {
-        { kind = "section", label = "MOTION INTERPOLATION (MVTOOLS + ANIME4K M)" },
-        { kind = "item", id = "fg_2",   label = "FrameGen ×2.0 (48 FPS) + Anime4K M", badge = "Ctrl+1", active = (current_profile == "fg_2"),   action = profile_actions["fg_2"] },
-        { kind = "item", id = "fg_2.5", label = "FrameGen ×2.5 (60 FPS) + Anime4K M", badge = "Ctrl+6", active = (current_profile == "fg_2.5"), action = profile_actions["fg_2.5"] },
-        { kind = "item", id = "fg_3",   label = "FrameGen ×3.0 (72 FPS) + Anime4K M", badge = "Ctrl+7", active = (current_profile == "fg_3"),   action = profile_actions["fg_3"] },
+    return "FrameGen & Anime4K", "bolt_boost", "right", {
+        { kind = "section", label = "Motion Interpolation" },
+        { kind = "item", id = "fg_2",   label = "FrameGen ×2.0 (48 FPS) + Anime4K", badge = "Ctrl+1", active = (current_profile == "fg_2"),   action = profile_actions["fg_2"] },
+        { kind = "item", id = "fg_2.5", label = "FrameGen ×2.5 (60 FPS) + Anime4K", badge = "Ctrl+6", active = (current_profile == "fg_2.5"), action = profile_actions["fg_2.5"] },
+        { kind = "item", id = "fg_3",   label = "FrameGen ×3.0 (72 FPS) + Anime4K", badge = "Ctrl+7", active = (current_profile == "fg_3"),   action = profile_actions["fg_3"] },
 
-        { kind = "section", label = "ANIME4K UPSCALING (NATIVE FPS)" },
-        { kind = "item", id = "high",   label = "Anime4K: High (CNN Large)",          badge = "Ctrl+2", active = (current_profile == "high"),   action = profile_actions["high"] },
-        { kind = "item", id = "mid",    label = "Anime4K: Balanced (CNN Medium)",     badge = "Ctrl+3", active = (current_profile == "mid"),    action = profile_actions["mid"] },
-        { kind = "item", id = "low",    label = "Anime4K: Fast (CNN Small)",          badge = "Ctrl+4", active = (current_profile == "low"),    action = profile_actions["low"] },
-        { kind = "item", id = "den",    label = "Anime4K: Denoise & Restore",         badge = "Ctrl+5", active = (current_profile == "den"),    action = profile_actions["den"] },
-        { kind = "item", id = "off",    label = "Disable Shaders & FrameGen",         badge = "Ctrl+0", active = (current_profile == "off"),    action = profile_actions["off"] },
+        { kind = "section", label = "Anime4K Upscaling (Native FPS)" },
+        { kind = "item", id = "high",   label = "Anime4K High (CNN Large)",         badge = "Ctrl+2", active = (current_profile == "high"),   action = profile_actions["high"] },
+        { kind = "item", id = "mid",    label = "Anime4K Balanced (CNN Medium)",    badge = "Ctrl+3", active = (current_profile == "mid"),    action = profile_actions["mid"] },
+        { kind = "item", id = "low",    label = "Anime4K Fast (CNN Small)",         badge = "Ctrl+4", active = (current_profile == "low"),    action = profile_actions["low"] },
+        { kind = "item", id = "den",    label = "Anime4K Denoise & Restore",        badge = "Ctrl+5", active = (current_profile == "den"),    action = profile_actions["den"] },
+        { kind = "item", id = "off",    label = "Disable Shaders & FrameGen",       badge = "Ctrl+0", active = (current_profile == "off"),    action = profile_actions["off"] },
 
-        { kind = "section", label = "AUDIO & TELEMETRY" },
-        { kind = "item", id = "night",  label = "Night Audio Mode (Dynaudnorm)",      badge = night_mode and "ON" or "D",          active = night_mode, toggle_style = true, keep_open = true, action = toggle_night_mode },
-        { kind = "item", id = "fps",    label = "FPS, Drops & GPU Telemetry",         badge = fps_active and "ON" or "Ctrl+9",     active = fps_active, toggle_style = true, keep_open = true, action = function() mp.commandv("script-message", "toggle-fps") end },
+        { kind = "section", label = "Audio & Telemetry" },
+        { kind = "item", id = "night",  label = "Night Audio Mode",                 badge = night_mode and "ON" or "D",          active = night_mode, keep_open = true, action = toggle_night_mode },
+        { kind = "item", id = "fps",    label = "FPS, Drops & GPU Telemetry",       badge = fps_active and "ON" or "Ctrl+9",     active = fps_active, keep_open = true, action = function() mp.commandv("script-message", "toggle-fps") end },
     }
 end
 
@@ -740,46 +982,39 @@ local function build_sub_rows()
     local rows = {
         {
             kind = "item",
-            label = "Disable Subtitles",
-            badge = "OFF",
+            label = "Off",
+            badge = "Disable",
             active = (cur_sid == false or cur_sid == nil),
             action = function()
                 mp.set_property("sid", "no")
-                mp.osd_message("Subtitles: Disabled", 1.5)
+                show_material_toast("Subtitles: Off", "subtitles", 1.5)
             end
         }
     }
-    local sub_count = 0
     for _, tr in ipairs(tracks) do
         if tr.type == "sub" then
-            sub_count = sub_count + 1
             local id = tr.id
             local lang = (tr.lang and tr.lang ~= "") and tr.lang:upper() or nil
             local codec = (tr.codec and tr.codec ~= "") and tr.codec:upper():gsub("SUBRIP", "SRT"):gsub("HDMV_PGS_SUBTITLE", "PGS") or nil
-            local title = (tr.title and tr.title ~= "") and tr.title or ("Subtitle Track #" .. tostring(id))
-            if tr.forced and not title:lower():find("forc") then
-                title = title .. " (Forced)"
-            end
-            local badge_parts = {}
-            if lang then table.insert(badge_parts, lang) end
-            if codec then table.insert(badge_parts, codec) end
-            local badge = #badge_parts > 0 and table.concat(badge_parts, " · ") or ("#" .. tostring(id))
-            table.insert(rows, {
+            local title = (tr.title and tr.title ~= "") and tr.title or ("Track #" .. tostring(id))
+            if tr.forced and not title:lower():find("forc") then title = title .. " (Forced)" end
+            local parts = {}
+            if lang then parts[#parts + 1] = lang end
+            if codec then parts[#parts + 1] = codec end
+            rows[#rows + 1] = {
                 kind = "item",
-                label = truncate_utf8(title, 36),
-                badge = badge,
+                label = truncate_utf8(title, 34),
+                badge = #parts > 0 and table.concat(parts, " · ") or ("#" .. tostring(id)),
                 active = (cur_sid == id),
                 action = function()
                     mp.set_property_number("sid", id)
-                    mp.osd_message("Subtitles: " .. title, 1.5)
+                    mp.set_property_native("sub-visibility", true)
+                    show_material_toast("Subtitles: " .. title, "subtitles", 1.5)
                 end
-            })
+            }
         end
     end
-    if sub_count == 0 then
-        table.insert(rows, { kind = "section", label = "NO SUBTITLE TRACKS AVAILABLE" })
-    end
-    return "Subtitles", "left", rows
+    return "Subtitles", "subtitles", "left", rows
 end
 
 local function build_audio_rows()
@@ -793,37 +1028,32 @@ local function build_audio_rows()
             local lang = (tr.lang and tr.lang ~= "") and tr.lang:upper() or nil
             local ch = tr["demux-channel-count"]
             local ch_str = ch and (ch == 2 and "2.0" or (ch == 6 and "5.1" or (ch == 8 and "7.1" or (tostring(ch) .. "ch")))) or nil
-            local title = (tr.title and tr.title ~= "") and tr.title or ("Audio Track #" .. tostring(id))
-            local badge_parts = {}
-            if lang then table.insert(badge_parts, lang) end
-            if ch_str then table.insert(badge_parts, ch_str) end
-            local badge = #badge_parts > 0 and table.concat(badge_parts, " · ") or ("#" .. tostring(id))
-            table.insert(rows, {
+            local title = (tr.title and tr.title ~= "") and tr.title or ("Audio #" .. tostring(id))
+            local parts = {}
+            if lang then parts[#parts + 1] = lang end
+            if ch_str then parts[#parts + 1] = ch_str end
+            rows[#rows + 1] = {
                 kind = "item",
-                label = truncate_utf8(title, 36),
-                badge = badge,
+                label = truncate_utf8(title, 34),
+                badge = #parts > 0 and table.concat(parts, " · ") or ("#" .. tostring(id)),
                 active = (cur_aid == id),
                 action = function()
                     mp.set_property_number("aid", id)
-                    mp.osd_message("Audio: " .. title, 1.5)
+                    show_material_toast("Audio: " .. title, "volume_up", 1.5)
                 end
-            })
+            }
         end
     end
-    if #rows == 0 then
-        table.insert(rows, { kind = "section", label = "NO AUDIO TRACKS AVAILABLE" })
-    end
-    table.insert(rows, { kind = "section", label = "AUDIO ENHANCEMENT" })
-    table.insert(rows, {
+    rows[#rows + 1] = { kind = "section", label = "Enhancement" }
+    rows[#rows + 1] = {
         kind = "item",
-        label = "Night Audio Mode (Voice / Loudness Norm)",
+        label = "Night Audio Mode (Voice Norm)",
         badge = night_mode and "ON" or "OFF",
         active = night_mode,
-        toggle_style = true,
         keep_open = true,
         action = toggle_night_mode
-    })
-    return "Audio Tracks", "left", rows
+    }
+    return "Audio", "record_voice_over", "left", rows
 end
 
 local function build_chapter_rows()
@@ -831,23 +1061,21 @@ local function build_chapter_rows()
     local cur_ch = (mp.get_property_number("chapter", -1) or -1) + 1
     local rows = {}
     if #chapters == 0 then
-        table.insert(rows, { kind = "section", label = "NO CHAPTERS IN CURRENT MEDIA" })
+        rows[#rows + 1] = { kind = "section", label = "No chapters in current media" }
     else
         for i, ch in ipairs(chapters) do
             local idx = i - 1
             local title = (ch.title and ch.title ~= "") and ch.title or string.format("Chapter %d", i)
-            table.insert(rows, {
+            rows[#rows + 1] = {
                 kind = "item",
-                label = truncate_utf8(string.format("%d.  %s", i, title), 38),
+                label = truncate_utf8(string.format("%d. %s", i, title), 36),
                 badge = format_timestamp(ch.time or 0),
                 active = (i == cur_ch),
-                action = function()
-                    mp.set_property_number("chapter", idx)
-                end
-            })
+                action = function() mp.set_property_number("chapter", idx) end
+            }
         end
     end
-    return "Chapters", "left", rows
+    return "Chapters", "bookmark", "left", rows
 end
 
 local function build_playlist_rows()
@@ -855,7 +1083,7 @@ local function build_playlist_rows()
     local cur_pos = (mp.get_property_number("playlist-pos", 0) or 0) + 1
     local rows = {}
     if #pl == 0 then
-        table.insert(rows, { kind = "section", label = "PLAYLIST EMPTY" })
+        rows[#rows + 1] = { kind = "section", label = "Playlist empty" }
     else
         for i, entry in ipairs(pl) do
             local idx = i - 1
@@ -863,18 +1091,16 @@ local function build_playlist_rows()
             if not name or name == "" then
                 name = (entry.filename or ""):match("([^/\\]+)$") or ("Item #" .. tostring(i))
             end
-            table.insert(rows, {
+            rows[#rows + 1] = {
                 kind = "item",
-                label = truncate_utf8(name, 40),
+                label = truncate_utf8(name, 38),
                 badge = string.format("%d/%d", i, #pl),
                 active = (i == cur_pos) or (entry.current == true),
-                action = function()
-                    mp.set_property_number("playlist-pos", idx)
-                end
-            })
+                action = function() mp.set_property_number("playlist-pos", idx) end
+            }
         end
     end
-    return "Playlist", "left", rows
+    return "Playlist", "playlist_play", "left", rows
 end
 
 local builders = {
@@ -886,344 +1112,415 @@ local builders = {
 }
 
 -- -----------------------------------------------------------------------------
--- Layout, Geometry & ASS Popover Rendering
+-- 60 FPS Animated Material Popover State & Renderer
 -- -----------------------------------------------------------------------------
+local ov = mp.create_osd_overlay("ass-events")
+local menu = {
+    open = false,
+    closing = false,
+    kind = nil,
+    title = "",
+    icon = "bolt_boost",
+    anchor = "right",
+    rows = {},
+    selected = 1,
+    scroll_top = 1,
+    close_hov = false,
+    fade = new_tween(0, 0.18),
+    morph = new_spring(0, 480, 34),
+    hover_y = new_spring(0, 580, 38),
+    hover_op = new_tween(0, 0.12),
+    hover_ready = false,
+    anim_timer = nil,
+    idle_timer = nil,
+    last_interact = 0,
+    last_outside_close = 0,
+    last_closed_kind = nil,
+}
 
 local MAX_VISIBLE_ROWS = 13
-local HEADER_H = 44
-local PAD_BOTTOM = 10
 
-local function row_height(r)
-    return (r.kind == "section") and 26 or 32
+local function row_dp_h(r)
+    return (r.kind == "section") and 28 or 38
 end
 
-local function compute_visible_slice()
-    local total = #menu_rows
+local function compute_slice()
+    local total = #menu.rows
     if total <= MAX_VISIBLE_ROWS then
-        scroll_top = 1
+        menu.scroll_top = 1
         return 1, total
     end
-    if selected_row < scroll_top then
-        scroll_top = selected_row
-    elseif selected_row > scroll_top + MAX_VISIBLE_ROWS - 1 then
-        scroll_top = selected_row - MAX_VISIBLE_ROWS + 1
+    if menu.selected < menu.scroll_top then
+        menu.scroll_top = menu.selected
+    elseif menu.selected > menu.scroll_top + MAX_VISIBLE_ROWS - 1 then
+        menu.scroll_top = menu.selected - MAX_VISIBLE_ROWS + 1
     end
-    scroll_top = math.max(1, math.min(scroll_top, total - MAX_VISIBLE_ROWS + 1))
-    return scroll_top, math.min(total, scroll_top + MAX_VISIBLE_ROWS - 1)
+    menu.scroll_top = clamp(menu.scroll_top, 1, total - MAX_VISIBLE_ROWS + 1)
+    return menu.scroll_top, math.min(total, menu.scroll_top + MAX_VISIBLE_ROWS - 1)
 end
 
-local function get_menu_geometry()
-    local real_w, real_h = mp.get_osd_size()
-    if not real_w or real_w == 0 or not real_h or real_h == 0 then
-        real_w, real_h = 1280, 800
-    end
-    local h = 920
-    local w = math.floor(real_w * (h / real_h))
-    local bw = (menu_kind == "shader") and 430 or 410
+local function get_layout()
+    local rw, rh = mp.get_osd_size()
+    if not rw or rw <= 0 or not rh or rh <= 0 then rw, rh = 1920, 1080 end
+    local s = get_ui_scale(rw, rh)
+    local function dp(v) return v * s end
 
-    local r_start, r_end = compute_visible_slice()
+    local r_start, r_end = compute_slice()
+    local header_h = dp(52)
+    local pad_b = dp(10)
     local content_h = 0
     for i = r_start, r_end do
-        content_h = content_h + row_height(menu_rows[i])
+        content_h = content_h + dp(row_dp_h(menu.rows[i]))
     end
-    local bh = HEADER_H + content_h + PAD_BOTTOM
 
-    local bx
-    if menu_anchor == "left" then
-        bx = math.min(28, math.max(16, w - bw - 16))
-    else
-        bx = math.max(16, w - bw - 28)
-    end
-    local by = math.max(18, h - bh - 92)
+    local bw = dp(menu.kind == "shader" and 392 or 370)
+    local full_bh = header_h + content_h + pad_b
+    local margin = dp(16)
+    local bottom_clearance = dp(92)
 
-    return w, h, bx, by, bw, bh, r_start, r_end, real_w, real_h
+    local bx = (menu.anchor == "left")
+        and clamp(dp(20), margin, math.max(margin, rw - bw - margin))
+        or math.max(margin, rw - bw - dp(20))
+    local target_by = math.max(margin, rh - full_bh - bottom_clearance)
+
+    return rw, rh, s, dp, bx, target_by, bw, full_bh, header_h, pad_b, r_start, r_end
 end
 
-local function get_virtual_mouse()
-    local mx, my = mp.get_mouse_pos()
-    local w, h, _, _, _, _, _, _, real_w, real_h = get_menu_geometry()
-    return mx * (w / real_w), my * (h / real_h)
-end
-
-local function is_mouse_near_menu()
-    local mx, my = get_virtual_mouse()
-    local _, h, bx, by, bw, _ = get_menu_geometry()
-    local pad_x = 55
-    return (mx >= bx - pad_x and mx <= bx + bw + pad_x and my >= by - 35 and my <= h)
-end
-
-local function hit_test_close_btn(mx, my, bx, by, bw)
-    local cx1 = bx + bw - 36
-    local cy1 = by + 9
-    return (mx >= cx1 and mx <= cx1 + 26 and my >= cy1 and my <= cy1 + 26)
-end
-
-local function hit_test_row(mx, my, bx, by, bw, r_start, r_end)
-    if mx < bx + 6 or mx > bx + bw - 6 then return nil end
-    local cur_y = by + HEADER_H
+local function update_hover_target()
+    local _, _, _, dp, _, target_by, _, _, header_h, _, r_start, r_end = get_layout()
+    local y_acc = target_by + header_h
     for i = r_start, r_end do
-        local rh = row_height(menu_rows[i])
-        if my >= cur_y and my < cur_y + rh then
-            if menu_rows[i].kind == "item" then
-                return i
+        local rh = dp(row_dp_h(menu.rows[i]))
+        if i == menu.selected and menu.rows[i].kind == "item" then
+            if not menu.hover_ready then
+                menu.hover_y:snap(y_acc)
+                menu.hover_ready = true
+            else
+                menu.hover_y:set(y_acc)
             end
-            return nil
+            menu.hover_op:set(1, 0.12)
+            return
         end
-        cur_y = cur_y + rh
+        y_acc = y_acc + rh
     end
-    return nil
+    menu.hover_op:set(0, 0.10)
 end
 
-render_menu = function(rebuild_data)
-    if not menu_open or not menu_kind then
+local function render_menu()
+    local op = clamp(menu.fade.value, 0, 1)
+    if op <= 0.003 and not menu.open then
         ov:remove()
         return
     end
-    if rebuild_data and builders[menu_kind] then
-        menu_title, menu_anchor, menu_rows = builders[menu_kind]()
-    end
 
-    local w, h, bx, by, bw, bh, r_start, r_end = get_menu_geometry()
+    local rw, rh, _, dp, bx, target_by, bw, full_bh, header_h, pad_b, r_start, r_end = get_layout()
+    local m = clamp(menu.morph.value, 0, 1.06)
+
+    -- Smooth container morph & upward lift from the bottom Material Pill bar
+    local scale_y = 0.88 + 0.12 * m
+    local lift_y = dp(18) * (1 - m)
+    local bh = full_bh * scale_y
+    local by = (target_by + full_bh - bh) + lift_y
+    local clip = { x1 = bx, y1 = by, x2 = bx + bw, y2 = by + bh }
+
     local ass = assdraw.ass_new()
 
-    -- Drop shadow
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\blur7\\1c&H000000&\\1a&H88&}", bx + 2, by + 5))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, bw, bh, 12)
-    ass:draw_stop()
+    -- 1. Material Surface (#050708, dp(28) Bezier rounded corners, zero harsh border)
+    draw_smooth_box(ass, bx, by, bx + bw, by + bh, dp(28), SURFACE_HEX, 0.94 * op)
 
-    -- Card body (#141418, border #32323D)
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord1.1\\shad0\\1c&H181414&\\1a&H0A&\\3c&H3D3232&}", bx, by))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, bw, bh, 12)
-    ass:draw_stop()
+    -- Content shifts gently with lift_y
+    local base_y = target_by + lift_y
+    local content_op = op * clamp((m - 0.15) / 0.85, 0, 1)
 
-    -- Header title
-    ass:new_event()
-    ass:append(string.format("{\\an4\\pos(%d,%d)\\fnHelvetica Neue\\fs16\\b1\\bord0\\shad0\\1c&HF7F5F5&}%s", bx + 18, by + 22, esc_ass(menu_title)))
+    -- 2. Header (Material Icon + Title + Circular Close Button)
+    local h_cy = base_y + header_h / 2
+    draw_mat_icon(ass, bx + dp(26), h_cy, menu.icon, dp(21), theme.accent, content_op, clip)
+    draw_mat_text(ass, bx + dp(44), h_cy, menu.title, dp(17), "#FFFFFF", content_op * 0.92, 4, true, clip)
 
-    -- Close button [×]
-    local cbx, cby = bx + bw - 35, by + 10
-    if close_hovered then
-        ass:new_event()
-        ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H343030&}", cbx, cby))
-        ass:draw_start()
-        ass:round_rect_cw(0, 0, 24, 24, 6)
-        ass:draw_stop()
+    local close_cx = bx + bw - dp(28)
+    if menu.close_hov then
+        draw_smooth_box(ass, close_cx - dp(17), h_cy - dp(17), close_cx + dp(17), h_cy + dp(17), dp(17), "#FFFFFF", 0.14 * content_op, clip)
     end
-    ass:new_event()
-    ass:append(string.format("{\\an5\\pos(%d,%d)\\fnHelvetica Neue\\fs17\\b1\\bord0\\shad0\\1c%s}×",
-        cbx + 12, cby + 11, close_hovered and "&HF7F5F5&" or "&H9A9494&"))
+    draw_mat_icon(ass, close_cx, h_cy, "close", dp(20), "#FFFFFF", content_op * (menu.close_hov and 1.0 or 0.72), clip)
 
-    -- Header divider
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H2E2828&}", bx + 14, by + HEADER_H - 3))
-    ass:draw_start()
-    ass:rect_cw(0, 0, bw - 28, 1)
-    ass:draw_stop()
+    -- 3. Spring-Gliding Hover Pill (slides fluidly between items!)
+    local right_inset = (#menu.rows > MAX_VISIBLE_ROWS) and dp(16) or dp(10)
+    local hov_op = menu.hover_op.value * content_op
+    if hov_op > 0.01 and menu.hover_ready then
+        local hy = menu.hover_y.value + lift_y
+        local item_h = dp(38)
+        local sel_row = menu.rows[menu.selected]
+        if sel_row and sel_row.kind == "item" and not sel_row.active then
+            draw_smooth_box(ass, bx + dp(10), hy + dp(2), bx + bw - right_inset, hy + item_h - dp(2), dp(17), "#FFFFFF", 0.11 * hov_op, clip)
+        end
+    end
 
-    -- Rows
-    local cur_y = by + HEADER_H
-    local right_pad = (#menu_rows > MAX_VISIBLE_ROWS) and 22 or 16
-
+    -- 4. Rows
+    local cur_y = base_y + header_h
     for i = r_start, r_end do
-        local row = menu_rows[i]
-        local rh = row_height(row)
+        local row = menu.rows[i]
+        local rh_px = dp(row_dp_h(row))
 
         if row.kind == "section" then
-            if i > r_start then
-                ass:new_event()
-                ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H2A2525&}", bx + 14, cur_y + 4))
-                ass:draw_start()
-                ass:rect_cw(0, 0, bw - 28, 1)
-                ass:draw_stop()
-            end
-            ass:new_event()
-            ass:append(string.format("{\\an4\\pos(%d,%d)\\fnHelvetica Neue\\fs11\\b1\\bord0\\shad0\\1c&H8E8282&}%s",
-                bx + 18, cur_y + rh - 8, esc_ass(row.label)))
+            draw_mat_text(ass, bx + dp(20), cur_y + rh_px * 0.60, row.label, dp(12), "#FFFFFF", content_op * 0.50, 4, true, clip)
         else
-            local is_sel = (i == selected_row)
             local is_act = (row.active == true)
-            local accent_col = row.toggle_style and "&H99D334&" or "&H3282FF&"
+            local is_sel = (i == menu.selected)
+            local cy = cur_y + rh_px / 2
 
-            if is_sel then
-                local hover_fill = is_act and (row.toggle_style and "&H242F1E&" or "&H1D2430&") or "&H2E2828&"
-                ass:new_event()
-                ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c%s}", bx + 8, cur_y + 2, hover_fill))
-                ass:draw_start()
-                ass:round_rect_cw(0, 0, bw - 8 - right_pad + 6, rh - 4, 7)
-                ass:draw_stop()
-            end
-
-            local dot_x = bx + 20
-            local dot_y = cur_y + math.floor(rh / 2)
+            -- Active Material Accent Capsule (same 0.34 alpha tint as material-osc TrackPopup!)
             if is_act then
-                ass:new_event()
-                ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c%s}", dot_x - 4, dot_y - 4, accent_col))
-                ass:draw_start()
-                ass:round_rect_cw(0, 0, 8, 8, 4)
-                ass:draw_stop()
-            else
-                ass:new_event()
-                ass:append(string.format("{\\an7\\pos(%d,%d)\\bord1.1\\shad0\\1a&HFF&\\3c&H585050&}", dot_x - 4, dot_y - 4))
-                ass:draw_start()
-                ass:round_rect_cw(0, 0, 8, 8, 4)
-                ass:draw_stop()
+                draw_smooth_box(
+                    ass, bx + dp(10), cur_y + dp(2), bx + bw - right_inset, cur_y + rh_px - dp(2),
+                    dp(17), theme.accent, (is_sel and 0.46 or 0.34) * content_op, clip
+                )
+                draw_mat_icon(ass, bx + dp(27), cy, "check", dp(19), "#FFFFFF", content_op, clip)
             end
 
-            local txt_col = is_act and "&HFFFFFF&" or (is_sel and "&HF5F3F3&" or "&HD2CCCC&")
-            ass:new_event()
-            ass:append(string.format("{\\an4\\pos(%d,%d)\\fnHelvetica Neue\\fs14\\b%d\\bord0\\shad0\\1c%s}%s",
-                bx + 36, dot_y, is_act and 1 or 0, txt_col, esc_ass(row.label)))
+            local text_x = is_act and (bx + dp(44)) or (bx + dp(22))
+            local text_op = content_op * ((is_act or is_sel) and 1.0 or 0.84)
+            draw_mat_text(ass, text_x, cy, row.label, dp(14.5), "#FFFFFF", text_op, 4, is_act, clip)
 
+            -- Keycap / Metadata Pill on right
             if row.badge and row.badge ~= "" then
-                local b_str = esc_ass(row.badge)
-                local b_col = is_act and accent_col or (is_sel and "&HC8C2C2&" or "&H8E8686&")
-                ass:new_event()
-                ass:append(string.format("{\\an6\\pos(%d,%d)\\fnHelvetica Neue\\fs12\\b%d\\bord0\\shad0\\1c%s}%s",
-                    bx + bw - right_pad, dot_y, is_act and 1 or 0, b_col, b_str))
+                local b_txt = tostring(row.badge)
+                local bw_pill = math.max(dp(34), dp(14) + #b_txt * dp(7.2))
+                local bx2 = bx + bw - right_inset - dp(10)
+                local bx1 = bx2 - bw_pill
+                local bh_pill = dp(22)
+                draw_smooth_box(
+                    ass, bx1, cy - bh_pill / 2, bx2, cy + bh_pill / 2, dp(8),
+                    "#FFFFFF", (is_act and 0.20 or 0.09) * content_op, clip
+                )
+                draw_mat_text(ass, (bx1 + bx2) / 2, cy, b_txt, dp(11.5), "#FFFFFF", content_op * (is_act and 0.98 or 0.68), 5, is_act, clip)
             end
         end
 
-        cur_y = cur_y + rh
+        cur_y = cur_y + rh_px
     end
 
-    -- Scrollbar thumb when list overflows
-    if #menu_rows > MAX_VISIBLE_ROWS then
-        local track_y = by + HEADER_H + 4
-        local track_h = bh - HEADER_H - PAD_BOTTOM - 8
-        local thumb_h = math.max(24, math.floor(track_h * (MAX_VISIBLE_ROWS / #menu_rows)))
-        local max_scroll = #menu_rows - MAX_VISIBLE_ROWS
-        local frac = (scroll_top - 1) / math.max(1, max_scroll)
-        local thumb_y = track_y + math.floor((track_h - thumb_h) * frac)
-
-        ass:new_event()
-        ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H585252&}", bx + bw - 9, thumb_y))
-        ass:draw_start()
-        ass:round_rect_cw(0, 0, 4, thumb_h, 2)
-        ass:draw_stop()
+    -- 5. Minimal Material Scrollbar Thumb
+    if #menu.rows > MAX_VISIBLE_ROWS then
+        local track_y = base_y + header_h + dp(4)
+        local track_h = full_bh - header_h - pad_b - dp(8)
+        local thumb_h = math.max(dp(24), track_h * (MAX_VISIBLE_ROWS / #menu.rows))
+        local frac = (menu.scroll_top - 1) / math.max(1, #menu.rows - MAX_VISIBLE_ROWS)
+        local ty = track_y + (track_h - thumb_h) * frac
+        draw_smooth_box(ass, bx + bw - dp(9), ty, bx + bw - dp(5), ty + thumb_h, dp(2), "#FFFFFF", 0.32 * content_op, clip)
     end
 
-    ov.res_x = w
-    ov.res_y = h
+    ov.res_x = rw
+    ov.res_y = rh
     ov.data = ass.text
     ov:update()
 end
 
--- -----------------------------------------------------------------------------
--- Menu Lifecycle & Input Bindings
--- -----------------------------------------------------------------------------
+local function remove_menu_bindings()
+    mp.remove_key_binding("pop-click")
+    mp.remove_key_binding("pop-move")
+    mp.remove_key_binding("pop-wup")
+    mp.remove_key_binding("pop-wdown")
+    mp.remove_key_binding("pop-up")
+    mp.remove_key_binding("pop-down")
+    mp.remove_key_binding("pop-enter")
+    mp.remove_key_binding("pop-esc")
+end
 
-local close_menu
+local function tick_menu()
+    local now = mp.get_time()
+    menu.fade:update(now)
+    menu.morph:update(now)
+    menu.hover_y:update(now)
+    menu.hover_op:update(now)
+    render_menu()
 
-local function step_selection(dir)
-    if #menu_rows == 0 then return end
-    local n = #menu_rows
-    local idx = selected_row
-    for _ = 1, n do
-        idx = ((idx - 1 + dir) % n) + 1
-        if menu_rows[idx].kind == "item" then
-            selected_row = idx
-            break
+    local animating = menu.fade:running() or menu.morph:running() or menu.hover_y:running() or menu.hover_op:running()
+    if not animating then
+        if menu.anim_timer then menu.anim_timer:stop() end
+        if not menu.open and menu.fade.value <= 0.003 then
+            menu.closing = false
+            ov:remove()
         end
     end
 end
 
-local function scroll_wheel(dir)
-    if #menu_rows <= MAX_VISIBLE_ROWS then
-        step_selection(dir)
+local function start_menu_anim()
+    if not menu.anim_timer then
+        menu.anim_timer = mp.add_periodic_timer(1 / 60, tick_menu)
     else
-        scroll_top = math.max(1, math.min(#menu_rows - MAX_VISIBLE_ROWS + 1, scroll_top + dir * 2))
-        if selected_row < scroll_top then
-            selected_row = scroll_top
-            if menu_rows[selected_row] and menu_rows[selected_row].kind ~= "item" then
-                step_selection(1)
-            end
-        elseif selected_row > scroll_top + MAX_VISIBLE_ROWS - 1 then
-            selected_row = scroll_top + MAX_VISIBLE_ROWS - 1
-            if menu_rows[selected_row] and menu_rows[selected_row].kind ~= "item" then
-                step_selection(-1)
-            end
+        menu.anim_timer:resume()
+    end
+    tick_menu()
+end
+
+request_menu_refresh = function()
+    if not menu.open or not menu.kind or not builders[menu.kind] then return end
+    menu.title, menu.icon, menu.anchor, menu.rows = builders[menu.kind]()
+    update_hover_target()
+    start_menu_anim()
+end
+
+local function is_mouse_near_menu()
+    local mx, my = mp.get_mouse_pos()
+    if not mx or not my then return false end
+    local _, rh, _, dp, bx, target_by, bw, _ = get_layout()
+    local pad = dp(52)
+    return (mx >= bx - pad and mx <= bx + bw + pad and my >= target_by - dp(30) and my <= rh)
+end
+
+local function hit_close_btn(mx, my)
+    local _, _, _, dp, bx, target_by, bw, _, header_h = get_layout()
+    local cx, cy = bx + bw - dp(28), target_by + header_h / 2
+    return (math.abs(mx - cx) <= dp(20) and math.abs(my - cy) <= dp(20))
+end
+
+local function hit_row_at(mx, my)
+    local _, _, _, dp, bx, target_by, bw, _, header_h, _, r_start, r_end = get_layout()
+    if mx < bx + dp(6) or mx > bx + bw - dp(6) then return nil end
+    local cur_y = target_by + header_h
+    for i = r_start, r_end do
+        local rh_px = dp(row_dp_h(menu.rows[i]))
+        if my >= cur_y and my < cur_y + rh_px then
+            return (menu.rows[i].kind == "item") and i or nil
+        end
+        cur_y = cur_y + rh_px
+    end
+    return nil
+end
+
+local function step_selection(dir)
+    local n = #menu.rows
+    if n == 0 then return end
+    local idx = menu.selected
+    for _ = 1, n do
+        idx = ((idx - 1 + dir) % n) + 1
+        if menu.rows[idx].kind == "item" then
+            menu.selected = idx
+            break
         end
     end
-    last_interact = mp.get_time()
-    render_menu(false)
+    update_hover_target()
+    start_menu_anim()
+end
+
+local function scroll_wheel(dir)
+    if #menu.rows <= MAX_VISIBLE_ROWS then
+        step_selection(dir)
+    else
+        menu.scroll_top = clamp(menu.scroll_top + dir * 2, 1, #menu.rows - MAX_VISIBLE_ROWS + 1)
+        if menu.selected < menu.scroll_top then
+            menu.selected = menu.scroll_top
+            if menu.rows[menu.selected] and menu.rows[menu.selected].kind ~= "item" then step_selection(1) end
+        elseif menu.selected > menu.scroll_top + MAX_VISIBLE_ROWS - 1 then
+            menu.selected = menu.scroll_top + MAX_VISIBLE_ROWS - 1
+            if menu.rows[menu.selected] and menu.rows[menu.selected].kind ~= "item" then step_selection(-1) end
+        end
+        update_hover_target()
+        start_menu_anim()
+    end
+    menu.last_interact = mp.get_time()
+end
+
+local close_menu
+close_menu = function(from_outside)
+    if not menu.open then return end
+    if from_outside then
+        menu.last_outside_close = mp.get_time()
+        menu.last_closed_kind = menu.kind
+    end
+    menu.open = false
+    menu.closing = true
+    menu.close_hov = false
+    if menu.idle_timer then menu.idle_timer:kill(); menu.idle_timer = nil end
+    remove_menu_bindings()
+
+    -- Smooth downward glide & fade-out motion instead of abrupt snap
+    menu.fade:set(0, 0.14)
+    menu.morph:set(0)
+    start_menu_anim()
 end
 
 local function open_menu_by_kind(kind)
     local now = mp.get_time()
-    if not menu_open and last_closed_kind == kind and (now - last_outside_close) < 0.22 then
+    if not menu.open and menu.last_closed_kind == kind and (now - menu.last_outside_close) < 0.22 then
         return
     end
-    if menu_open and menu_kind == kind then
+    if menu.open and menu.kind == kind then
         close_menu(false)
         return
     end
 
+    reload_material_theme()
     mp.commandv("script-message", "close-other-menus", "popover")
 
     local builder = builders[kind]
     if not builder then return end
 
-    menu_kind = kind
-    menu_title, menu_anchor, menu_rows = builder()
-    close_hovered = false
-    scroll_top = 1
-    selected_row = 1
+    local was_visible = menu.fade.value > 0.05
+    menu.kind = kind
+    menu.title, menu.icon, menu.anchor, menu.rows = builder()
+    menu.close_hov = false
+    menu.scroll_top = 1
+    menu.selected = 1
+    menu.hover_ready = false
 
-    local found_active = false
-    for i, r in ipairs(menu_rows) do
+    local found = false
+    for i, r in ipairs(menu.rows) do
         if r.kind == "item" and r.active then
-            selected_row = i
-            found_active = true
+            menu.selected = i
+            found = true
             break
         end
     end
-    if not found_active then
-        for i, r in ipairs(menu_rows) do
-            if r.kind == "item" then
-                selected_row = i
-                break
-            end
+    if not found then
+        for i, r in ipairs(menu.rows) do
+            if r.kind == "item" then menu.selected = i; break end
         end
     end
 
-    menu_open = true
-    last_interact = now
-    render_menu(false)
+    menu.open = true
+    menu.closing = false
+    menu.last_interact = now
 
-    if idle_timer then idle_timer:kill() end
-    idle_timer = mp.add_periodic_timer(0.25, function()
-        if not menu_open then return end
+    if not was_visible then
+        menu.morph:snap(0)
+    end
+    menu.fade:set(1, 0.18)
+    menu.morph:set(1)
+    update_hover_target()
+    start_menu_anim()
+
+    if menu.idle_timer then menu.idle_timer:kill() end
+    menu.idle_timer = mp.add_periodic_timer(0.25, function()
+        if not menu.open then return end
         if is_mouse_near_menu() then
-            last_interact = mp.get_time()
-        elseif (mp.get_time() - last_interact) >= 4.5 then
+            menu.last_interact = mp.get_time()
+        elseif (mp.get_time() - menu.last_interact) >= 4.5 then
             close_menu(false)
         end
     end)
 
     mp.add_timeout(0.04, function()
-        if not menu_open then return end
+        if not menu.open then return end
 
         mp.add_forced_key_binding("MBTN_LEFT", "pop-click", function(ev)
             if ev.event == "down" or ev.event == "press" then
-                local mx, my = get_virtual_mouse()
-                local _, _, bx, by, bw, bh, r_start, r_end = get_menu_geometry()
-                if mx >= bx and mx <= bx + bw and my >= by and my <= by + bh then
-                    last_interact = mp.get_time()
-                    if hit_test_close_btn(mx, my, bx, by, bw) then
+                local mx, my = mp.get_mouse_pos()
+                local _, _, _, _, bx, target_by, bw, full_bh = get_layout()
+                if mx and my and mx >= bx and mx <= bx + bw and my >= target_by and my <= target_by + full_bh then
+                    menu.last_interact = mp.get_time()
+                    if hit_close_btn(mx, my) then
                         close_menu(false)
                         return
                     end
-                    local hit_idx = hit_test_row(mx, my, bx, by, bw, r_start, r_end)
-                    if hit_idx and menu_rows[hit_idx] and menu_rows[hit_idx].action then
-                        selected_row = hit_idx
-                        local chosen = menu_rows[hit_idx]
+                    local hit_idx = hit_row_at(mx, my)
+                    if hit_idx and menu.rows[hit_idx] and menu.rows[hit_idx].action then
+                        menu.selected = hit_idx
+                        update_hover_target()
+                        local chosen = menu.rows[hit_idx]
                         if chosen.keep_open then
                             chosen.action()
-                            render_menu(true)
+                            request_menu_refresh()
                         else
                             close_menu(false)
                             chosen.action()
@@ -1236,25 +1533,24 @@ local function open_menu_by_kind(kind)
         end, { complex = true })
 
         mp.add_forced_key_binding("MOUSE_MOVE", "pop-move", function()
-            local mx, my = get_virtual_mouse()
-            local _, _, bx, by, bw, _, r_start, r_end = get_menu_geometry()
+            local mx, my = mp.get_mouse_pos()
+            if not mx or not my then return end
             if is_mouse_near_menu() then
-                last_interact = mp.get_time()
+                menu.last_interact = mp.get_time()
             end
-            local c_hov = hit_test_close_btn(mx, my, bx, by, bw)
-            local hit_idx = hit_test_row(mx, my, bx, by, bw, r_start, r_end)
-            local dirty = false
-            if c_hov ~= close_hovered then
-                close_hovered = c_hov
-                dirty = true
+            local c_hov = hit_close_btn(mx, my)
+            local hit_idx = hit_row_at(mx, my)
+            local changed = false
+            if c_hov ~= menu.close_hov then
+                menu.close_hov = c_hov
+                changed = true
             end
-            if hit_idx and hit_idx ~= selected_row then
-                selected_row = hit_idx
-                dirty = true
+            if hit_idx and hit_idx ~= menu.selected then
+                menu.selected = hit_idx
+                update_hover_target()
+                changed = true
             end
-            if dirty then
-                render_menu(false)
-            end
+            if changed then start_menu_anim() end
         end)
 
         mp.add_forced_key_binding("WHEEL_UP", "pop-wup", function() scroll_wheel(-1) end)
@@ -1262,24 +1558,22 @@ local function open_menu_by_kind(kind)
     end)
 
     mp.add_forced_key_binding("UP", "pop-up", function()
-        last_interact = mp.get_time() + 1.5
+        menu.last_interact = mp.get_time() + 1.5
         step_selection(-1)
-        render_menu(false)
     end, { repeatable = true })
 
     mp.add_forced_key_binding("DOWN", "pop-down", function()
-        last_interact = mp.get_time() + 1.5
+        menu.last_interact = mp.get_time() + 1.5
         step_selection(1)
-        render_menu(false)
     end, { repeatable = true })
 
     mp.add_forced_key_binding("ENTER", "pop-enter", function()
-        local chosen = menu_rows[selected_row]
+        local chosen = menu.rows[menu.selected]
         if chosen and chosen.kind == "item" and chosen.action then
             if chosen.keep_open then
-                last_interact = mp.get_time() + 1.5
+                menu.last_interact = mp.get_time() + 1.5
                 chosen.action()
-                render_menu(true)
+                request_menu_refresh()
             else
                 close_menu(false)
                 chosen.action()
@@ -1287,29 +1581,7 @@ local function open_menu_by_kind(kind)
         end
     end)
 
-    mp.add_forced_key_binding("ESC", "pop-esc", function()
-        close_menu(false)
-    end)
-end
-
-close_menu = function(from_outside_click)
-    if not menu_open then return end
-    if from_outside_click then
-        last_outside_close = mp.get_time()
-        last_closed_kind = menu_kind
-    end
-    menu_open = false
-    close_hovered = false
-    if idle_timer then idle_timer:kill(); idle_timer = nil end
-    mp.remove_key_binding("pop-click")
-    mp.remove_key_binding("pop-move")
-    mp.remove_key_binding("pop-wup")
-    mp.remove_key_binding("pop-wdown")
-    mp.remove_key_binding("pop-up")
-    mp.remove_key_binding("pop-down")
-    mp.remove_key_binding("pop-enter")
-    mp.remove_key_binding("pop-esc")
-    ov:remove()
+    mp.add_forced_key_binding("ESC", "pop-esc", function() close_menu(false) end)
 end
 
 mp.register_script_message("close-other-menus", function(sender)
@@ -1325,17 +1597,20 @@ mp.register_script_message("toggle-playlist-menu", function() open_menu_by_kind(
 
 mp.observe_property("glsl-shaders", "string", function()
     sync_active_state()
-    if menu_open and menu_kind == "shader" then render_menu(true) end
+    if menu.open and menu.kind == "shader" then request_menu_refresh() end
 end)
 
 mp.observe_property("osd-dimensions", "native", function()
-    if menu_open then render_menu(false) end
+    if menu.open or menu.closing then
+        menu.hover_ready = false
+        update_hover_target()
+        start_menu_anim()
+    end
 end)
 
 -- -----------------------------------------------------------------------------
--- Window Management (Maximize / PiP) & Live FPS / Drops / GPU Telemetry
+-- Window Management & Material Telemetry Pill Overlay
 -- -----------------------------------------------------------------------------
-
 local function toggle_max_window()
     if mp.get_property_bool("fullscreen", false) then
         mp.set_property_bool("fullscreen", false)
@@ -1355,11 +1630,12 @@ end
 
 mp.register_script_message("toggle-max-window", toggle_max_window)
 
+local tele_ov = mp.create_osd_overlay("ass-events")
+
 local function get_gpu_shader_ms()
     local passes = mp.get_property_native("vo-passes")
     if not passes then return 0.0, 0 end
-    local total_ns = 0
-    local pass_count = 0
+    local total_ns, pass_count = 0, 0
     if passes.fresh then
         for _, p in ipairs(passes.fresh) do
             total_ns = total_ns + (p.avg or p.last or 0)
@@ -1370,8 +1646,16 @@ local function get_gpu_shader_ms()
 end
 
 local function update_fps_osd()
-    if menu_open then return end
+    if not fps_active then
+        tele_ov:remove()
+        return
+    end
     sync_active_state()
+
+    local rw, rh = mp.get_osd_size()
+    if not rw or rw <= 0 then rw, rh = 1920, 1080 end
+    local s = get_ui_scale(rw, rh)
+    local function dp(v) return v * s end
 
     local paused = mp.get_property_bool("pause", false)
     local spd = mp.get_property_number("speed", 1.0) or 1.0
@@ -1381,22 +1665,28 @@ local function update_fps_osd()
     local gpu_ms, pass_cnt = get_gpu_shader_ms()
     local prof_lbl = PROFILE_LABELS[current_profile] or "Native"
 
+    local line1
     if paused then
-        mp.osd_message(string.format(
-            "FPS: 0.00 (PAUSED)  ·  FPS Drops: %d  ·  Speed: %.2f×\nGPU: %.2f ms/frame (%d passes)  ·  %s",
-            drops, spd, gpu_ms, pass_cnt, prof_lbl
-        ), 1.5)
-        return
+        line1 = string.format("0.00 FPS (PAUSED)  ·  FPS Drops: %d  ·  %.2f×", drops, spd)
+    else
+        local vf_fps = mp.get_property_number("estimated-vf-fps", 0) or 0
+        local src_fps = mp.get_property_number("container-fps", 23.976) or 23.976
+        line1 = string.format("%.2f / %.2f FPS  ·  FPS Drops: %d  ·  %.2f×", vf_fps * spd, src_fps, drops, spd)
     end
+    local line2 = string.format("GPU: %.2f ms (%d passes)  ·  %s", gpu_ms, pass_cnt, prof_lbl)
 
-    local vf_fps = mp.get_property_number("estimated-vf-fps", 0) or 0
-    local src_fps = mp.get_property_number("container-fps", 23.976) or 23.976
-    local real_fps = vf_fps * spd
+    local ass = assdraw.ass_new()
+    local bx, by = dp(18), dp(18)
+    local bw, bh = dp(395), dp(62)
+    draw_smooth_box(ass, bx, by, bx + bw, by + bh, dp(20), SURFACE_HEX, 0.88)
+    draw_smooth_box(ass, bx + dp(10), by + dp(14), bx + dp(14), by + bh - dp(14), dp(2), theme.accent, 0.95)
+    draw_mat_text(ass, bx + dp(24), by + dp(22), line1, dp(13.5), "#FFFFFF", 0.96, 4, true)
+    draw_mat_text(ass, bx + dp(24), by + dp(43), line2, dp(12.0), "#FFFFFF", 0.68, 4, false)
 
-    mp.osd_message(string.format(
-        "FPS: %.2f / %.2f  ·  FPS Drops: %d  ·  Speed: %.2f×\nGPU: %.2f ms/frame (%d passes)  ·  %s",
-        real_fps, src_fps, drops, spd, gpu_ms, pass_cnt, prof_lbl
-    ), 1.5)
+    tele_ov.res_x = rw
+    tele_ov.res_y = rh
+    tele_ov.data = ass.text
+    tele_ov:update()
 end
 
 mp.observe_property("pause", "bool", function()
@@ -1408,15 +1698,16 @@ mp.observe_property("speed", "number", function()
 end)
 
 mp.register_script_message("toggle-fps", function()
+    reload_material_theme()
     fps_active = not fps_active
     if fps_active then
         update_fps_osd()
         fps_timer = mp.add_periodic_timer(0.35, update_fps_osd)
     else
         if fps_timer then fps_timer:kill(); fps_timer = nil end
-        mp.osd_message("", 0)
+        tele_ov:remove()
     end
-    if menu_open and menu_kind == "shader" then render_menu(true) end
+    if menu.open and menu.kind == "shader" then request_menu_refresh() end
 end)
 
 mp.register_script_message("toggle-pip", function()
@@ -1425,13 +1716,13 @@ mp.register_script_message("toggle-pip", function()
         mp.set_property_bool("fullscreen", false)
         mp.set_property_bool("ontop", true)
         mp.set_property_bool("border", false)
-        mp.set_property("geometry", "28%x28%+98%+95%")
-        mp.osd_message("Picture-in-Picture: ON", 1.5)
+        mp.set_property("geometry", "30%-24-24")
+        show_material_toast("Picture in Picture: ON", "picture_in_picture_alt", 1.5)
     else
         mp.set_property_bool("ontop", false)
         mp.set_property_bool("border", true)
-        mp.set_property("geometry", "75%x75%+50%+50%")
-        mp.osd_message("Picture-in-Picture: OFF", 1.5)
+        mp.set_property("geometry", "50%:50%")
+        show_material_toast("Picture in Picture: OFF", "pip_exit", 1.5)
     end
 end)
 EOF
@@ -1441,343 +1732,371 @@ local mp = require 'mp'
 local assdraw = require 'mp.assdraw'
 
 -- =============================================================================
--- Sleek macOS Speed Popover (Logarithmic Slider + Clickable Preset Chips)
+-- Material You Playback Speed Popover (60 FPS Spring Slider + Gliding Chips)
 -- =============================================================================
 
-local open = false
-local dragging = false
-local hovered_chip = nil
-local close_hovered = false
-local ov = mp.create_osd_overlay("ass-events")
-local spd_idle_timer = nil
-local last_spd_interact = 0
-local last_outside_close = 0
+local TEXT_FONT = "Google Sans Flex"
+local ICON_FONT = "Material Symbols Rounded"
+local SURFACE_HEX = "#050708"
 
 local MIN_SPEED = 0.25
 local MAX_SPEED = 4.0
 local RATIO = MAX_SPEED / MIN_SPEED
 local PRESETS = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 }
 
+local theme = {
+    accent = "#1e00ff",
+    dpi_cfg = "2.5",
+}
+
+local function reload_material_theme()
+    local p = mp.find_config_file("script-opts/material-osc.conf")
+        or mp.command_native({"expand-path", "~~/script-opts/material-osc.conf"})
+    if not p then return end
+    local f = io.open(p, "r")
+    if not f then return end
+    for line in f:lines() do
+        local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+        if k and v then
+            v = v:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+            if k == "accent_color" and v:match("^#%x%x%x%x%x%x$") then
+                theme.accent = v
+            elseif k == "dpi_scale" then
+                theme.dpi_cfg = v
+            end
+        end
+    end
+    f:close()
+end
+reload_material_theme()
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function smooth_step(t)
+    t = clamp(t, 0, 1)
+    return t * t * (3 - 2 * t)
+end
+
+local function new_spring(initial, stiffness, damping)
+    local s = { value = initial or 0, target = initial or 0, vel = 0, stiffness = stiffness or 520, damping = damping or 34, last_t = mp.get_time() }
+    function s:set(t)
+        if math.abs(self.target - t) > 0.0001 and not self:running() then self.last_t = mp.get_time() end
+        self.target = t
+    end
+    function s:snap(t) self.value, self.target, self.vel, self.last_t = t, t, 0, mp.get_time() end
+    function s:update(now)
+        local dt = clamp(now - self.last_t, 0, 1 / 30)
+        self.last_t = now
+        local steps = math.max(1, math.ceil(dt * 240))
+        local h = dt / steps
+        for _ = 1, steps do
+            local acc = self.stiffness * (self.target - self.value) - self.damping * self.vel
+            self.vel = self.vel + acc * h
+            self.value = self.value + self.vel * h
+        end
+        if math.abs(self.target - self.value) < 0.0015 and math.abs(self.vel) < 0.015 then
+            self.value, self.vel = self.target, 0
+        end
+        return self.value
+    end
+    function s:running() return math.abs(self.target - self.value) >= 0.0015 or math.abs(self.vel) >= 0.015 end
+    return s
+end
+
+local function new_tween(initial, duration)
+    local tw = { value = initial or 0, from = initial or 0, target = initial or 0, start_t = mp.get_time(), dur = duration or 0.18, active = false }
+    function tw:set(target, dur)
+        local now = mp.get_time()
+        if self.active and math.abs(self.target - target) < 0.0001 then return end
+        if not self.active and math.abs(self.value - target) < 0.0001 then self.target = target; return end
+        self.from, self.target, self.start_t, self.dur, self.active = self.value, target, now, dur or self.dur, true
+    end
+    function tw:snap(t) self.value, self.from, self.target, self.active = t, t, t, false end
+    function tw:update(now)
+        if not self.active then return self.value end
+        local p = clamp((now - self.start_t) / math.max(0.001, self.dur), 0, 1)
+        self.value = self.from + (self.target - self.from) * smooth_step(p)
+        if p >= 1 then self.value, self.active = self.target, false end
+        return self.value
+    end
+    function tw:running() return self.active end
+    return tw
+end
+
+local color_cache = {}
+local function ass_color(hex)
+    local c = color_cache[hex]
+    if c then return c end
+    local r, g, b = tostring(hex or ""):match("#?(%x%x)(%x%x)(%x%x)")
+    if not r then return "FFFFFF" end
+    c = b .. g .. r
+    color_cache[hex] = c
+    return c
+end
+
+local function ass_alpha(opacity)
+    return string.format("%02X", math.floor(255 - 255 * clamp(opacity, 0, 1) + 0.5))
+end
+
+local function draw_smooth_box(ass, x1, y1, x2, y2, radius, hex_col, opacity)
+    if x2 <= x1 or y2 <= y1 or opacity <= 0.002 then return end
+    local w, h = x2 - x1, y2 - y1
+    local r = clamp(radius or 0, 0, math.min(w / 2, h / 2))
+    local k = 0.5522847498
+    ass:new_event()
+    ass:append(string.format("{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&H%s&\\1a&H%s&}", x1, y1, ass_color(hex_col), ass_alpha(opacity)))
+    ass:draw_start()
+    if r <= 0.5 then
+        ass:rect_cw(0, 0, w, h)
+    else
+        ass:move_to(r, 0)
+        ass:line_to(w - r, 0)
+        ass:bezier_curve(w - r + r * k, 0, w, r - r * k, w, r)
+        ass:line_to(w, h - r)
+        ass:bezier_curve(w, h - r + r * k, w - r + r * k, h, w - r, h)
+        ass:line_to(r, h)
+        ass:bezier_curve(r - r * k, h, 0, h - r + r * k, 0, h - r)
+        ass:line_to(0, r)
+        ass:bezier_curve(0, r - r * k, r - r * k, 0, r, 0)
+    end
+    ass:draw_stop()
+end
+
+local function draw_mat_text(ass, x, y, text, px_size, hex_col, opacity, align, bold)
+    if opacity <= 0.002 then return end
+    ass:new_event()
+    ass:append(string.format(
+        "{\\an%d\\pos(%.1f,%.1f)\\bord0\\shad0\\fn%s\\fs%d%s\\1c&H%s&\\1a&H%s&\\q2}%s",
+        align or 5, x, y, TEXT_FONT, math.max(1, math.floor(px_size + 0.5)),
+        bold and "\\b600" or "", ass_color(hex_col or "#FFFFFF"), ass_alpha(opacity), tostring(text)
+    ))
+end
+
+local function draw_mat_icon(ass, x, y, ligature, px_size, hex_col, opacity)
+    if opacity <= 0.002 then return end
+    ass:new_event()
+    ass:append(string.format(
+        "{\\an5\\pos(%.1f,%.1f)\\bord0\\shad0\\fn%s\\fs%d\\1c&H%s&\\1a&H%s&}%s",
+        x, y, ICON_FONT, math.max(1, math.floor(px_size + 0.5)),
+        ass_color(hex_col or "#FFFFFF"), ass_alpha(opacity), ligature
+    ))
+end
+
 local function speed_to_t(spd)
-    spd = math.max(MIN_SPEED, math.min(MAX_SPEED, spd))
+    spd = clamp(spd, MIN_SPEED, MAX_SPEED)
     return math.log(spd / MIN_SPEED) / math.log(RATIO)
 end
 
 local function t_to_speed(t)
-    t = math.max(0.0, math.min(1.0, t))
+    t = clamp(t, 0.0, 1.0)
     local raw = MIN_SPEED * (RATIO ^ t)
     if math.abs(raw - 1.0) < 0.03 then return 1.0 end
     return math.floor(raw * 20 + 0.5) / 20
 end
 
+local ov = mp.create_osd_overlay("ass-events")
+local ui = {
+    open = false,
+    closing = false,
+    dragging = false,
+    hovered_chip = nil,
+    close_hov = false,
+    reset_hov = false,
+    slider_hov = false,
+    fade = new_tween(0, 0.18),
+    morph = new_spring(0, 480, 34),
+    t_spring = new_spring(speed_to_t(1.0), 620, 38),
+    knob_spring = new_spring(0, 520, 30),
+    anim_timer = nil,
+    idle_timer = nil,
+    last_interact = 0,
+    last_outside_close = 0,
+}
+
 local function get_box()
-    local real_w, real_h = mp.get_osd_size()
-    if not real_w or real_w == 0 or not real_h or real_h == 0 then
-        real_w, real_h = 1280, 800
-    end
-    local h = 920
-    local w = math.floor(real_w * (h / real_h))
-    local bw, bh = 344, 134
-    local bx = math.max(16, w - bw - 28)
-    local by = math.max(18, h - bh - 92)
-    return w, h, bx, by, bw, bh, real_w, real_h
+    local rw, rh = mp.get_osd_size()
+    if not rw or rw <= 0 or not rh or rh <= 0 then rw, rh = 1920, 1080 end
+    local raw = (theme.dpi_cfg ~= "auto" and tonumber(theme.dpi_cfg))
+        or (mp.get_property_number("display-hidpi-scale", 2.0) or 2.0)
+    local s = math.min(clamp(raw, 0.75, 4.0), math.max(0.85, math.min(rh / 610, rw / 520)))
+    local function dp(v) return v * s end
+
+    local bw, bh = dp(356), dp(148)
+    local bx = math.max(dp(16), rw - bw - dp(20))
+    local by = math.max(dp(16), rh - bh - dp(92))
+    return rw, rh, dp, bx, by, bw, bh
 end
 
-local function get_virtual_mouse()
-    local mx, my = mp.get_mouse_pos()
-    local w, h, _, _, _, _, real_w, real_h = get_box()
-    return mx * (w / real_w), my * (h / real_h)
-end
-
-local function is_mouse_near_speed_box()
-    local mx, my = get_virtual_mouse()
-    local _, h, bx, by, bw, _ = get_box()
-    local pad_x = 55
-    return (mx >= bx - pad_x and mx <= bx + bw + pad_x and my >= by - 35 and my <= h)
-end
-
-local function get_chip_rect(bx, by, bw, idx)
-    local pad_x = 16
-    local gap = 6
-    local count = #PRESETS
-    local avail = bw - (pad_x * 2) - gap * (count - 1)
-    local cw = math.floor(avail / count)
+local function get_chip_rect(dp, bx, by, bw, idx)
+    local pad_x = dp(16)
+    local gap = dp(6)
+    local cw = (bw - pad_x * 2 - gap * (#PRESETS - 1)) / #PRESETS
     local cx = bx + pad_x + (idx - 1) * (cw + gap)
-    local cy = by + 90
-    local ch = 28
+    local cy = by + dp(100)
+    local ch = dp(32)
     return cx, cy, cw, ch
 end
 
-local function hit_test_chip(mx, my, bx, by, bw)
-    for i = 1, #PRESETS do
-        local cx, cy, cw, ch = get_chip_rect(bx, by, bw, i)
-        if mx >= cx and mx <= cx + cw and my >= cy and my <= cy + ch then
-            return i
-        end
-    end
-    return nil
-end
-
-local function hit_test_close(mx, my, bx, by, bw)
-    local cx1, cy1 = bx + bw - 35, by + 9
-    return (mx >= cx1 and mx <= cx1 + 24 and my >= cy1 and my <= cy1 + 24)
-end
-
-local function hit_test_slider(mx, my, bx, by, bw)
-    return (mx >= bx + 10 and mx <= bx + bw - 10 and my >= by + 44 and my <= by + 80)
-end
-
 local function render()
-    if not open then
+    local op = clamp(ui.fade.value, 0, 1)
+    if op <= 0.003 and not ui.open then
         ov:remove()
         return
     end
-    local w, h, bx, by, bw, bh = get_box()
-    local spd = mp.get_property_number("speed", 1.0) or 1.0
-    local t = speed_to_t(spd)
-    local t_one = speed_to_t(1.0)
 
-    local sx = bx + 18
-    local sw = bw - 36
-    local sy = by + 62
-    local kx = sx + t * sw
-    local one_x = sx + t_one * sw
+    local rw, rh, dp, bx, target_by, bw, bh = get_box()
+    local m = clamp(ui.morph.value, 0, 1.06)
+    local lift_y = dp(18) * (1 - m)
+    local by = target_by + lift_y
+
+    local spd = mp.get_property_number("speed", 1.0) or 1.0
+    local t = clamp(ui.t_spring.value, 0, 1)
+    local t_one = speed_to_t(1.0)
+    local knob_act = clamp(ui.knob_spring.value, 0, 1)
 
     local ass = assdraw.ass_new()
 
-    -- 1. Drop shadow
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\blur7\\1c&H000000&\\1a&H88&}", bx + 2, by + 5))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, bw, bh, 12)
-    ass:draw_stop()
+    -- 1. Material Surface (#050708, dp(28) Bezier rounded card)
+    draw_smooth_box(ass, bx, by, bx + bw, by + bh, dp(28), SURFACE_HEX, 0.94 * op)
 
-    -- 2. Main card (#141418, border #32323D)
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord1.1\\shad0\\1c&H181414&\\1a&H0A&\\3c&H3D3232&}", bx, by))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, bw, bh, 12)
-    ass:draw_stop()
+    -- 2. Header (Speed icon + Title + Speed readout pill + Reset & Close buttons)
+    local h_cy = by + dp(27)
+    draw_mat_icon(ass, bx + dp(25), h_cy, "speed", dp(21), theme.accent, op)
+    draw_mat_text(ass, bx + dp(43), h_cy, "Playback Speed", dp(16.5), "#FFFFFF", op * 0.92, 4, true)
 
-    -- 3. Header + live speed badge + close [×]
-    ass:new_event()
-    ass:append(string.format("{\\an4\\pos(%d,%d)\\fnHelvetica Neue\\fs15\\b1\\bord0\\shad0\\1c&HF7F5F5&}Playback Speed", bx + 18, by + 21))
+    -- Live readout pill
+    local badge_str = string.format("%.2f×", spd)
+    local reset_cx = bx + bw - dp(62)
+    local close_cx = bx + bw - dp(27)
+    draw_mat_text(ass, reset_cx - dp(24), h_cy, badge_str, dp(14.5), "#FFFFFF", op * 0.95, 6, true)
 
-    ass:new_event()
-    ass:append(string.format("{\\an6\\pos(%d,%d)\\fnHelvetica Neue\\fs15\\b1\\bord0\\shad0\\1c&H3282FF&}%.2f×", bx + bw - 44, by + 21, spd))
-
-    local cbx, cby = bx + bw - 35, by + 9
-    if close_hovered then
-        ass:new_event()
-        ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H343030&}", cbx, cby))
-        ass:draw_start()
-        ass:round_rect_cw(0, 0, 24, 24, 6)
-        ass:draw_stop()
+    if ui.reset_hov then
+        draw_smooth_box(ass, reset_cx - dp(16), h_cy - dp(16), reset_cx + dp(16), h_cy + dp(16), dp(16), "#FFFFFF", 0.14 * op)
     end
-    ass:new_event()
-    ass:append(string.format("{\\an5\\pos(%d,%d)\\fnHelvetica Neue\\fs17\\b1\\bord0\\shad0\\1c%s}×",
-        cbx + 12, cby + 11, close_hovered and "&HF7F5F5&" or "&H9A9494&"))
+    draw_mat_icon(ass, reset_cx, h_cy, "restart_alt", dp(19), "#FFFFFF", op * (ui.reset_hov and 1.0 or 0.72))
 
-    -- Header divider
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H2E2828&}", bx + 14, by + 39))
-    ass:draw_start()
-    ass:rect_cw(0, 0, bw - 28, 1)
-    ass:draw_stop()
+    if ui.close_hov then
+        draw_smooth_box(ass, close_cx - dp(16), h_cy - dp(16), close_cx + dp(16), h_cy + dp(16), dp(16), "#FFFFFF", 0.14 * op)
+    end
+    draw_mat_icon(ass, close_cx, h_cy, "close", dp(19), "#FFFFFF", op * (ui.close_hov and 1.0 or 0.72))
 
-    -- 4. Slider track + 1.0x reference tick + active fill + knob
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H3A3636&}", sx, sy - 3))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, sw, 6, 3)
-    ass:draw_stop()
+    -- 3. Material You Gapped Slider Track (exact material-osc seekbar gap aesthetic!)
+    local sx = bx + dp(20)
+    local sw = bw - dp(40)
+    local sy = by + dp(72)
+    local track_h = dp(6) + dp(2) * knob_act
+    local kx = sx + t * sw
+    local one_x = sx + t_one * sw
+    local gap = dp(6)
 
-    -- 1.0x notch mark
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H787272&}", math.floor(one_x), sy - 6))
-    ass:draw_start()
-    ass:rect_cw(0, 0, 2, 12)
-    ass:draw_stop()
+    -- Active left segment (accent_color) & inactive right segment with gap around thumb
+    if kx - gap > sx + dp(2) then
+        draw_smooth_box(ass, sx, sy - track_h / 2, kx - gap, sy + track_h / 2, track_h / 2, theme.accent, 0.96 * op)
+    end
+    if sx + sw > kx + gap + dp(2) then
+        draw_smooth_box(ass, kx + gap, sy - track_h / 2, sx + sw, sy + track_h / 2, track_h / 2, "#FFFFFF", 0.18 * op)
+    end
 
-    -- Active orange fill (#FF8232 = &H3282FF&)
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c&H3282FF&}", sx, sy - 3))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, math.max(6, math.floor(t * sw)), 6, 3)
-    ass:draw_stop()
+    -- 1.0x reference tick dot
+    if math.abs(kx - one_x) > dp(8) then
+        draw_smooth_box(ass, one_x - dp(2), sy - dp(2), one_x + dp(2), sy + dp(2), dp(2), "#FFFFFF", 0.55 * op)
+    end
 
-    -- Handle knob
-    ass:new_event()
-    ass:append(string.format("{\\an7\\pos(%d,%d)\\bord1.5\\shad0\\1c&HFFFFFF&\\3c&H3282FF&}", math.floor(kx) - 7, sy - 7))
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, 14, 14, 7)
-    ass:draw_stop()
+    -- Material vertical pill thumb (morphs smoothly when hovered/dragged)
+    local thumb_w = dp(4) - dp(1) * knob_act
+    local thumb_h = dp(18) + dp(5) * knob_act
+    draw_smooth_box(ass, kx - thumb_w / 2, sy - thumb_h / 2, kx + thumb_w / 2, sy + thumb_h / 2, thumb_w / 2, "#FFFFFF", op)
 
-    -- 5. Clickable quick-preset chips
+    -- 4. Clickable Preset Capsules
     for i, pval in ipairs(PRESETS) do
-        local cx, cy, cw, ch = get_chip_rect(bx, by, bw, i)
+        local cx, cy, cw, ch = get_chip_rect(dp, bx, by, bw, i)
         local is_act = (math.abs(spd - pval) < 0.02)
-        local is_hov = (hovered_chip == i)
+        local is_hov = (ui.hovered_chip == i)
 
-        local fill = is_act and "&H1D2738&" or (is_hov and "&H322C2C&" or "&H231F1F&")
-        local bord = is_act and "&H3282FF&" or (is_hov and "&H564E4E&" or "&H342E2E&")
-        local tcol = is_act and "&H3282FF&" or (is_hov and "&HFFFFFF&" or "&HC8C2C2&")
-
-        ass:new_event()
-        ass:append(string.format("{\\an7\\pos(%d,%d)\\bord1\\shad0\\1c%s\\3c%s}", cx, cy, fill, bord))
-        ass:draw_start()
-        ass:round_rect_cw(0, 0, cw, ch, 6)
-        ass:draw_stop()
+        if is_act then
+            draw_smooth_box(ass, cx, cy, cx + cw, cy + ch, ch / 2, theme.accent, (is_hov and 0.55 or 0.42) * op)
+        elseif is_hov then
+            draw_smooth_box(ass, cx, cy, cx + cw, cy + ch, ch / 2, "#FFFFFF", 0.16 * op)
+        else
+            draw_smooth_box(ass, cx, cy, cx + cw, cy + ch, ch / 2, "#FFFFFF", 0.08 * op)
+        end
 
         local lbl = (pval % 1 == 0) and string.format("%.1f×", pval) or string.format("%g×", pval)
-        ass:new_event()
-        ass:append(string.format("{\\an5\\pos(%d,%d)\\fnHelvetica Neue\\fs12\\b%d\\bord0\\shad0\\1c%s}%s",
-            cx + math.floor(cw / 2), cy + math.floor(ch / 2), is_act and 1 or 0, tcol, lbl))
+        draw_mat_text(ass, cx + cw / 2, cy + ch / 2, lbl, dp(12.5), "#FFFFFF", op * ((is_act or is_hov) and 1.0 or 0.76), 5, is_act)
     end
 
-    ov.res_x = w
-    ov.res_y = h
+    ov.res_x = rw
+    ov.res_y = rh
     ov.data = ass.text
     ov:update()
 end
 
-local function set_from_mouse()
-    local mx, _ = get_virtual_mouse()
-    local _, _, bx, _, bw, _ = get_box()
-    local sx = bx + 18
-    local sw = bw - 36
-    local t = (mx - sx) / sw
-    t = math.max(0.0, math.min(1.0, t))
-    mp.set_property_number("speed", t_to_speed(t))
-    last_spd_interact = mp.get_time()
+local function tick_anim()
+    local now = mp.get_time()
+    ui.fade:update(now)
+    ui.morph:update(now)
+    ui.t_spring:update(now)
+    ui.knob_spring:update(now)
     render()
+
+    local running = ui.fade:running() or ui.morph:running() or ui.t_spring:running() or ui.knob_spring:running()
+    if not running then
+        if ui.anim_timer then ui.anim_timer:stop() end
+        if not ui.open and ui.fade.value <= 0.003 then
+            ui.closing = false
+            ov:remove()
+        end
+    end
+end
+
+local function start_anim()
+    if not ui.anim_timer then
+        ui.anim_timer = mp.add_periodic_timer(1 / 60, tick_anim)
+    else
+        ui.anim_timer:resume()
+    end
+    tick_anim()
+end
+
+local function set_from_mouse()
+    local mx = mp.get_mouse_pos()
+    if not mx then return end
+    local _, _, dp, bx, _, bw = get_box()
+    local sx = bx + dp(20)
+    local sw = bw - dp(40)
+    local t = clamp((mx - sx) / sw, 0.0, 1.0)
+    local new_spd = t_to_speed(t)
+    mp.set_property_number("speed", new_spd)
+    ui.t_spring:snap(speed_to_t(new_spd))
+    ui.last_interact = mp.get_time()
+    start_anim()
+end
+
+local function is_mouse_near()
+    local mx, my = mp.get_mouse_pos()
+    if not mx or not my then return false end
+    local _, rh, dp, bx, by, bw = get_box()
+    local pad = dp(52)
+    return (mx >= bx - pad and mx <= bx + bw + pad and my >= by - dp(30) and my <= rh)
 end
 
 local close_menu
-
-local function open_menu()
-    local now = mp.get_time()
-    if not open and (now - last_outside_close) < 0.22 then
-        return
-    end
-    if open then close_menu(false) return end
-
-    mp.commandv("script-message", "close-other-menus", "speed")
-    open = true
-    dragging = false
-    hovered_chip = nil
-    close_hovered = false
-    last_spd_interact = now
-    mp.set_property_bool("window-dragging", false)
-    render()
-
-    if spd_idle_timer then spd_idle_timer:kill() end
-    spd_idle_timer = mp.add_periodic_timer(0.25, function()
-        if not open then return end
-        if dragging or is_mouse_near_speed_box() then
-            last_spd_interact = mp.get_time()
-        elseif (mp.get_time() - last_spd_interact) >= 4.5 then
-            close_menu(false)
-        end
-    end)
-
-    mp.add_timeout(0.04, function()
-        if not open then return end
-        mp.add_forced_key_binding("MBTN_LEFT", "spd-click", function(ev)
-            if ev.event == "down" or ev.event == "press" then
-                local mx, my = get_virtual_mouse()
-                local _, _, bx, by, bw, bh = get_box()
-                if mx >= bx and mx <= bx + bw and my >= by and my <= by + bh then
-                    last_spd_interact = mp.get_time()
-                    if hit_test_close(mx, my, bx, by, bw) then
-                        close_menu(false)
-                        return
-                    end
-                    local chip_idx = hit_test_chip(mx, my, bx, by, bw)
-                    if chip_idx then
-                        mp.set_property_number("speed", PRESETS[chip_idx])
-                        render()
-                        return
-                    end
-                    if hit_test_slider(mx, my, bx, by, bw) then
-                        dragging = true
-                        set_from_mouse()
-                    end
-                else
-                    close_menu(true)
-                end
-            elseif ev.event == "up" then
-                dragging = false
-            end
-        end, { complex = true })
-
-        mp.add_forced_key_binding("MOUSE_MOVE", "spd-move", function()
-            local mx, my = get_virtual_mouse()
-            local _, _, bx, by, bw, _ = get_box()
-            if is_mouse_near_speed_box() then
-                last_spd_interact = mp.get_time()
-            end
-            if dragging then
-                set_from_mouse()
-                return
-            end
-            local c_hov = hit_test_close(mx, my, bx, by, bw)
-            local ch_idx = hit_test_chip(mx, my, bx, by, bw)
-            if c_hov ~= close_hovered or ch_idx ~= hovered_chip then
-                close_hovered = c_hov
-                hovered_chip = ch_idx
-                render()
-            end
-        end)
-
-        mp.add_forced_key_binding("WHEEL_UP", "spd-wup", function()
-            last_spd_interact = mp.get_time()
-            local cur = mp.get_property_number("speed", 1.0) or 1.0
-            mp.set_property_number("speed", math.min(MAX_SPEED, math.floor((cur + 0.05) * 20 + 0.5) / 20))
-            render()
-        end)
-
-        mp.add_forced_key_binding("WHEEL_DOWN", "spd-wdown", function()
-            last_spd_interact = mp.get_time()
-            local cur = mp.get_property_number("speed", 1.0) or 1.0
-            mp.set_property_number("speed", math.max(MIN_SPEED, math.floor((cur - 0.05) * 20 + 0.5) / 20))
-            render()
-        end)
-    end)
-
-    mp.add_forced_key_binding("MBTN_RIGHT", "spd-reset", function()
-        last_spd_interact = mp.get_time() + 1.0
-        mp.set_property_number("speed", 1.0)
-        render()
-    end)
-
-    mp.add_forced_key_binding("RIGHT", "spd-right", function()
-        last_spd_interact = mp.get_time() + 1.0
-        local cur = mp.get_property_number("speed", 1.0) or 1.0
-        mp.set_property_number("speed", math.min(MAX_SPEED, math.floor((cur + 0.05) * 20 + 0.5) / 20))
-        render()
-    end, { repeatable = true })
-
-    mp.add_forced_key_binding("LEFT", "spd-left", function()
-        last_spd_interact = mp.get_time() + 1.0
-        local cur = mp.get_property_number("speed", 1.0) or 1.0
-        mp.set_property_number("speed", math.max(MIN_SPEED, math.floor((cur - 0.05) * 20 + 0.5) / 20))
-        render()
-    end, { repeatable = true })
-
-    mp.add_forced_key_binding("ESC", "spd-esc", function() close_menu(false) end)
-end
-
-close_menu = function(from_outside_click)
-    if not open then return end
-    if from_outside_click then
-        last_outside_close = mp.get_time()
-    end
-    open = false
-    dragging = false
-    hovered_chip = nil
-    close_hovered = false
-    if spd_idle_timer then spd_idle_timer:kill(); spd_idle_timer = nil end
+close_menu = function(from_outside)
+    if not ui.open then return end
+    if from_outside then ui.last_outside_close = mp.get_time() end
+    ui.open = false
+    ui.closing = true
+    ui.dragging = false
+    ui.hovered_chip = nil
+    ui.close_hov = false
+    ui.reset_hov = false
+    ui.slider_hov = false
+    ui.knob_spring:set(0)
+    if ui.idle_timer then ui.idle_timer:kill(); ui.idle_timer = nil end
     mp.remove_key_binding("spd-click")
     mp.remove_key_binding("spd-move")
     mp.remove_key_binding("spd-wup")
@@ -1786,15 +2105,149 @@ close_menu = function(from_outside_click)
     mp.remove_key_binding("spd-right")
     mp.remove_key_binding("spd-left")
     mp.remove_key_binding("spd-esc")
-    ov:remove()
+
+    ui.fade:set(0, 0.14)
+    ui.morph:set(0)
+    start_anim()
 end
 
-mp.observe_property("speed", "number", function()
-    if open then render() end
+local function open_menu()
+    local now = mp.get_time()
+    if not ui.open and (now - ui.last_outside_close) < 0.22 then return end
+    if ui.open then close_menu(false); return end
+
+    reload_material_theme()
+    mp.commandv("script-message", "close-other-menus", "speed")
+    local was_vis = ui.fade.value > 0.05
+    ui.open = true
+    ui.closing = false
+    ui.dragging = false
+    ui.hovered_chip = nil
+    ui.close_hov = false
+    ui.reset_hov = false
+    ui.last_interact = now
+    ui.t_spring:snap(speed_to_t(mp.get_property_number("speed", 1.0) or 1.0))
+    if not was_vis then ui.morph:snap(0) end
+    ui.fade:set(1, 0.18)
+    ui.morph:set(1)
+    start_anim()
+
+    if ui.idle_timer then ui.idle_timer:kill() end
+    ui.idle_timer = mp.add_periodic_timer(0.25, function()
+        if not ui.open then return end
+        if ui.dragging or is_mouse_near() then
+            ui.last_interact = mp.get_time()
+        elseif (mp.get_time() - ui.last_interact) >= 4.5 then
+            close_menu(false)
+        end
+    end)
+
+    mp.add_timeout(0.04, function()
+        if not ui.open then return end
+        mp.add_forced_key_binding("MBTN_LEFT", "spd-click", function(ev)
+            if ev.event == "down" or ev.event == "press" then
+                local mx, my = mp.get_mouse_pos()
+                local _, _, dp, bx, by, bw, bh = get_box()
+                if mx and my and mx >= bx and mx <= bx + bw and my >= by and my <= by + bh then
+                    ui.last_interact = mp.get_time()
+                    local h_cy = by + dp(27)
+                    if math.abs(mx - (bx + bw - dp(27))) <= dp(18) and math.abs(my - h_cy) <= dp(18) then
+                        close_menu(false)
+                        return
+                    end
+                    if math.abs(mx - (bx + bw - dp(62))) <= dp(18) and math.abs(my - h_cy) <= dp(18) then
+                        mp.set_property_number("speed", 1.0)
+                        return
+                    end
+                    for i = 1, #PRESETS do
+                        local cx, cy, cw, ch = get_chip_rect(dp, bx, by, bw, i)
+                        if mx >= cx and mx <= cx + cw and my >= cy and my <= cy + ch then
+                            mp.set_property_number("speed", PRESETS[i])
+                            return
+                        end
+                    end
+                    if my >= by + dp(50) and my <= by + dp(94) then
+                        ui.dragging = true
+                        ui.knob_spring:set(1)
+                        set_from_mouse()
+                    end
+                else
+                    close_menu(true)
+                end
+            elseif ev.event == "up" then
+                ui.dragging = false
+                ui.knob_spring:set(ui.slider_hov and 0.6 or 0)
+                start_anim()
+            end
+        end, { complex = true })
+
+        mp.add_forced_key_binding("MOUSE_MOVE", "spd-move", function()
+            local mx, my = mp.get_mouse_pos()
+            if not mx or not my then return end
+            if is_mouse_near() then ui.last_interact = mp.get_time() end
+            if ui.dragging then
+                set_from_mouse()
+                return
+            end
+            local _, _, dp, bx, by, bw = get_box()
+            local h_cy = by + dp(27)
+            local c_hov = (math.abs(mx - (bx + bw - dp(27))) <= dp(18) and math.abs(my - h_cy) <= dp(18))
+            local r_hov = (math.abs(mx - (bx + bw - dp(62))) <= dp(18) and math.abs(my - h_cy) <= dp(18))
+            local s_hov = (mx >= bx + dp(12) and mx <= bx + bw - dp(12) and my >= by + dp(52) and my <= by + dp(92))
+            local ch_idx = nil
+            for i = 1, #PRESETS do
+                local cx, cy, cw, ch = get_chip_rect(dp, bx, by, bw, i)
+                if mx >= cx and mx <= cx + cw and my >= cy and my <= cy + ch then ch_idx = i; break end
+            end
+            if c_hov ~= ui.close_hov or r_hov ~= ui.reset_hov or ch_idx ~= ui.hovered_chip or s_hov ~= ui.slider_hov then
+                ui.close_hov, ui.reset_hov, ui.hovered_chip, ui.slider_hov = c_hov, r_hov, ch_idx, s_hov
+                ui.knob_spring:set(s_hov and 0.6 or 0)
+                start_anim()
+            end
+        end)
+
+        mp.add_forced_key_binding("WHEEL_UP", "spd-wup", function()
+            ui.last_interact = mp.get_time()
+            local cur = mp.get_property_number("speed", 1.0) or 1.0
+            mp.set_property_number("speed", math.min(MAX_SPEED, math.floor((cur + 0.05) * 20 + 0.5) / 20))
+        end)
+
+        mp.add_forced_key_binding("WHEEL_DOWN", "spd-wdown", function()
+            ui.last_interact = mp.get_time()
+            local cur = mp.get_property_number("speed", 1.0) or 1.0
+            mp.set_property_number("speed", math.max(MIN_SPEED, math.floor((cur - 0.05) * 20 + 0.5) / 20))
+        end)
+    end)
+
+    mp.add_forced_key_binding("MBTN_RIGHT", "spd-reset", function()
+        ui.last_interact = mp.get_time() + 1.0
+        mp.set_property_number("speed", 1.0)
+    end)
+
+    mp.add_forced_key_binding("RIGHT", "spd-right", function()
+        ui.last_interact = mp.get_time() + 1.0
+        local cur = mp.get_property_number("speed", 1.0) or 1.0
+        mp.set_property_number("speed", math.min(MAX_SPEED, math.floor((cur + 0.05) * 20 + 0.5) / 20))
+    end, { repeatable = true })
+
+    mp.add_forced_key_binding("LEFT", "spd-left", function()
+        ui.last_interact = mp.get_time() + 1.0
+        local cur = mp.get_property_number("speed", 1.0) or 1.0
+        mp.set_property_number("speed", math.max(MIN_SPEED, math.floor((cur - 0.05) * 20 + 0.5) / 20))
+    end, { repeatable = true })
+
+    mp.add_forced_key_binding("ESC", "spd-esc", function() close_menu(false) end)
+end
+
+mp.observe_property("speed", "number", function(_, val)
+    if (ui.open or ui.closing) and not ui.dragging then
+        ui.t_spring:set(speed_to_t(val or 1.0))
+        start_anim()
+    end
 end)
 
 mp.observe_property("osd-dimensions", "native", function()
-    if open then render() end
+    if ui.open or ui.closing then start_anim() end
 end)
 
 mp.register_script_message("close-other-menus", function(sender)
@@ -1826,6 +2279,8 @@ demuxer-max-bytes=400MiB
 demuxer-max-back-bytes=150MiB
 
 # --- Window, UI & OSD Alignment ---
+focus-on=all
+macos-app-activation-policy=regular
 window-dragging=no
 input-vo-keyboard=yes
 autofit=75%
