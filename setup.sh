@@ -351,8 +351,13 @@ if old_ch_open in code:
 
 code = code.replace('runtime.controller.opacity:set_target(target,mp.get_time(),0.18)', 'runtime.controller.opacity:set_target(target,mp.get_time(),0.22)', 1)
 code = code.replace('local interval=1/math.max(30,math.min(240,fps))', 'local interval=1/math.max(60,math.min(240,fps*1.5))', 1)
-code = code.replace('math.max(base,1/45)', 'base')
-code = code.replace('math.max(base,1/30)', 'base')
+code = code.replace('math.max(base,1/45)', 'base ')
+code = code.replace('math.max(base,1/30)', 'base ')
+code = code.replace('render=function(refresh_snapshot,layer)if refresh_snapshot~=false then snapshot_reader:invalidate()end renderer:request_render(layer)runtime_host:update_frame_timer()end', 'render=function(refresh_snapshot,layer,immediate)if refresh_snapshot~=false then snapshot_reader:invalidate()end if immediate then renderer:render(layer)else renderer:request_render(layer)end runtime_host:update_frame_timer()end', 1)
+code = code.replace('render_continuous=function()render(false,animation_coordinator:render_mode())end', 'render_continuous=function()render(false,animation_coordinator:render_mode(),true)end', 1)
+code = code.replace('runtime.tooltip.opacity:is_running())then return"dynamic"end', 'runtime.tooltip.opacity:is_running())then return"interaction"end', 1)
+code = code.replace('node.button=IconButton({name="volume-button",icon="volume_up",render_pass="dynamic",tooltip="Mute",shortcut_before={"volume-down","volume-up"},shortcut="mute",', 'node.button=IconButton({name="volume-button",icon="volume_up",render_pass="dynamic",', 1)
+code = code.replace('local tooltip=nil if mp.get_time()>=volume_state.tooltip_suppressed_until then tooltip=""end self.button:update({icon=snapshot.muted and"volume_off"or"volume_up",tooltip=tooltip,clear_tooltip=tooltip==nil})', 'self.button:update({icon=snapshot.muted and"volume_off"or"volume_up",clear_tooltip=true})', 1)
 code = code.replace('local TOOLTIP_FADE_DURATION=0.14 local TOOLTIP_SPRING_STIFFNESS=420 local TOOLTIP_SPRING_DAMPING=20', 'local TOOLTIP_FADE_DURATION=0.09 local TOOLTIP_SPRING_STIFFNESS=900 local TOOLTIP_SPRING_DAMPING=50', 1)
 code = code.replace('pointer_interval=function()return math.max(runtime.timers.frame_interval,1/120)end', 'pointer_interval=function()return 1/120 end', 1)
 code = code.replace('local elapsed=args.now()-runtime.frame.last_render local delay=runtime.timers.frame_interval-elapsed', 'local elapsed=args.now()-runtime.frame.last_render local cap=(kind=="interaction")and(1/120)or runtime.timers.frame_interval local delay=cap-elapsed', 1)
@@ -2278,8 +2283,7 @@ EOF
 # --- Video & GPU Backend (libplacebo + shaderc + Vulkan/Metal) ---
 vo=gpu-next
 gpu-api=vulkan
-vulkan-swap-mode=mailbox
-macos-render-timer=precise
+vulkan-swap-mode=auto
 hwdec=videotoolbox
 hwdec-codecs=all
 vd-lavc-dr=yes
