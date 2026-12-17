@@ -275,6 +275,7 @@ VPY
     curl -fsSL --retry 3 -o /tmp/Anime4K.zip "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip"
     unzip -qo /tmp/Anime4K.zip -d "$SHADER_DIR"
     rm -f /tmp/Anime4K.zip
+
 }
 run_task "MVTools scripts (fg_20/25/30) & Anime4K GLSL" install_shaders_and_vpy
 printf "\n"
@@ -756,7 +757,6 @@ local function tick_toast()
         if toast.opacity.value <= 0.002 then
             toast.visible = false
             toast_ov:remove()
-            hover_ov:remove()
         end
     end
 end
@@ -765,7 +765,6 @@ render_toast = function()
     local op = toast.opacity.value
     if op <= 0.002 then
         toast_ov:remove()
-        hover_ov:remove()
         return
     end
     local rw, rh = mp.get_osd_size()
@@ -863,6 +862,7 @@ local function sync_active_state()
 end
 
 local request_menu_refresh
+local ensure_ambient_shader
 
 local function apply_fg(mult)
     fg_mult = mult
@@ -887,6 +887,7 @@ local function apply_fg(mult)
     local vpy_path = mp.command_native({"expand-path", string.format("~~/fg_%s.vpy", suffix)})
     mp.set_property("vf", string.format("vapoursynth=file=%s:buffered-frames=8:concurrent-frames=4", vpy_path))
     mp.commandv("no-osd", "change-list", "glsl-shaders", "set", SHADER_FG)
+    if ensure_ambient_shader then ensure_ambient_shader() end
 
     mp.add_timeout(0.05, function()
         mp.commandv("seek", "0", "relative+exact")
@@ -901,6 +902,7 @@ local function apply_shader_only(id, shaders, label)
     local had_vf = (mp.get_property("vf", "") or ""):find("vapoursynth") ~= nil
     current_profile = id
     mp.set_property("vf", "")
+    local mirror_on = (mp.get_property("border-background", "color") == "blur") and ((mp.get_property_number("panscan", 0) or 0) < 0.5)
     mp.set_property("hwdec", "videotoolbox")
     mp.set_property_bool("deband", id ~= "off")
     mp.set_property("scale", "spline36")
@@ -912,6 +914,7 @@ local function apply_shader_only(id, shaders, label)
     else
         mp.commandv("no-osd", "change-list", "glsl-shaders", "set", shaders)
     end
+    if ensure_ambient_shader then ensure_ambient_shader() end
 
     if had_vf then
         mp.add_timeout(0.05, function()
@@ -937,6 +940,30 @@ local function toggle_night_mode()
 end
 
 mp.register_script_message("toggle-night-mode", toggle_night_mode)
+
+local function get_letterbox_mode()
+    local ps = mp.get_property_number("panscan", 0) or 0
+    if ps >= 0.5 then return "fill" end
+    local bg = mp.get_property("border-background", "color") or "color"
+    return (bg == "blur") and "blur" or "black"
+end
+
+local function cycle_letterbox_mode()
+    if get_letterbox_mode() == "fill" then
+        mp.set_property("border-background", "color")
+        mp.set_property_number("panscan", 0.0)
+        show_material_toast("Borders: Black Bars", "aspect_ratio", 1.6)
+    else
+        mp.set_property("border-background", "color")
+        mp.set_property_number("panscan", 1.0)
+        show_material_toast("Borders: Fill 16:10", "aspect_ratio", 1.6)
+    end
+    if request_menu_refresh then request_menu_refresh() end
+end
+
+mp.register_script_message("cycle-letterbox", cycle_letterbox_mode)
+
+ensure_ambient_shader = function() end
 
 mp.register_script_message("quick-toggle-fg", function()
     sync_active_state()
@@ -983,6 +1010,7 @@ local function build_shader_rows()
 
         { kind = "section", label = "Audio & Telemetry" },
         { kind = "item", id = "night",  label = "Night Audio Mode",                 badge = night_mode and "ON" or "D",          active = night_mode, keep_open = true, action = toggle_night_mode },
+        { kind = "item", id = "borders",label = "16:10 Borders",                    badge = (get_letterbox_mode() == "blur" and "Ambient Blur" or (get_letterbox_mode() == "fill" and "Fill Screen" or "Black")), active = (get_letterbox_mode() ~= "black"), keep_open = true, action = cycle_letterbox_mode },
         { kind = "item", id = "fps",    label = "FPS, Drops & GPU Telemetry",       badge = fps_active and "ON" or "Ctrl+9",     active = fps_active, keep_open = true, action = function() mp.commandv("script-message", "toggle-fps") end },
     }
 end
@@ -2309,6 +2337,7 @@ autofit=75%
 autofit-larger=85%x85%
 geometry=50%:50%
 keepaspect-window=yes
+border-background=color
 cursor-autohide=1200
 osc=no
 osd-bar=no
